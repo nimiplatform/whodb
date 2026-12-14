@@ -82,7 +82,7 @@ RUN BAML_VERSION=$(grep 'github.com/boundaryml/baml ' /app/core/go.mod | awk '{p
     echo "Downloaded BAML musl library for ${BAML_ARCH}"
 
 # Final stage
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates libgcc libstdc++
 
