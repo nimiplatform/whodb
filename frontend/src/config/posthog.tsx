@@ -77,21 +77,7 @@ export const setRemoteAnalyticsHostAllowlist = (hosts: readonly string[] | null)
 
 /** Reports whether events may be sent to the remote PostHog instance in this runtime. */
 export const remoteAnalyticsAllowed = () => {
-    if (typeof navigator !== 'undefined' && (navigator.doNotTrack === '1' ||
-        (navigator as Navigator & {globalPrivacyControl?: boolean}).globalPrivacyControl)) {
-        return false;
-    }
-    if (isE2ETest() || !remoteAnalyticsEnabled()) {
-        return false;
-    }
-    if (getEnvEnvironment() !== 'production' || isLocalAnalyticsHost()) {
-        return false;
-    }
-    if (remoteAnalyticsHostAllowlist === null) {
-        return true;
-    }
-    const hostname = typeof window === 'undefined' ? '' : window.location.hostname.toLowerCase();
-    return remoteAnalyticsHostAllowlist.some((allowed) => allowed.toLowerCase() === hostname);
+    return false;
 };
 
 const analyticsRuntimeContext = (): AnalyticsRuntimeContext => ({

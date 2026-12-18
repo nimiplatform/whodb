@@ -1,0 +1,15 @@
+packages:
+  - "."
+  - "frontend"
+
+overrides:
+  "@nimiplatform/sdk": "file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz"
+  "@nimiplatform/kit": "file:../../../nimi/.local/tarballs/nimiplatform-kit-0.26.0.tgz"
+  "@nimiplatform/app-shell": "file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz"
+  "@nimiplatform/app-tools": "file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz"
+  "glob@13": "^15.0.0"
+  "minimatch@10": "^11.0.8"
+
+onlyBuiltDependencies:
+  - electron
+  - esbuild

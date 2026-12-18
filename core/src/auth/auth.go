@@ -327,7 +327,10 @@ func RegisterAuthBypass(fn func(*http.Request) bool) {
 // MergeSourceProfileValues applies the database selection supported by a
 // stored profile while keeping every connection target and secret server-owned.
 func MergeSourceProfileValues(sourceType string, base map[string]string, overrides map[string]string) (map[string]string, error) {
-	for key := range overrides {
+	for key, val := range overrides {
+		if existing, ok := base[key]; ok && existing == val {
+			continue
+		}
 		if key != "Database" || !sourceSupportsDatabaseSwitching(sourceType) {
 			return nil, errors.New("source profile connection fields cannot be overridden")
 		}

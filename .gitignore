@@ -91,3 +91,11 @@ sdk/packages/python/.venv
 
 # Personal Claude Code settings
 .claude/settings.local.json
+
+# Nimi native Electron outputs and local state
+.nimi/
+.vite/
+dist/
+dist-electron/
+dist-electron-package/
+

@@ -28,8 +28,6 @@ import (
 	"sync"
 	"time"
 
-	sqlite3 "github.com/mattn/go-sqlite3"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -103,18 +101,7 @@ func DisableSessionStore() {
 	sessionStoreDisabled = true
 }
 
-// isSessionDBCorrupted reports whether err indicates the SQLite session
-// database file itself is unreadable (disk image malformed, or not a
-// database file at all) rather than a transient condition like a lock
-// timeout. These codes mean the file needs manual operator intervention —
-// no in-process retry or query will recover it.
-func isSessionDBCorrupted(err error) bool {
-	var sqliteErr sqlite3.Error
-	if !errors.As(err, &sqliteErr) {
-		return false
-	}
-	return errors.Is(sqliteErr.Code, sqlite3.ErrCorrupt) || errors.Is(sqliteErr.Code, sqlite3.ErrNotADB)
-}
+// isSessionDBCorrupted is implemented in session_store_sqlite_cgo.go / session_store_sqlite_nocgo.go.
 
 // alertSessionDBCorrupted logs a one-time, high-visibility warning that the
 // session store file appears corrupted. It does not attempt any automatic
@@ -189,7 +176,7 @@ func InitSessionStore(dataDir, encryptionKey string) error {
 	}
 	dbPath := filepath.Join(dataDir, sessionDBFileName)
 	dsn := "file:" + dbPath + "?_busy_timeout=5000&_journal_mode=WAL"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(openSessionSQLiteDialector(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return fmt.Errorf("session store: open: %w", err)
 	}

@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmitOnError": true,
+    "outDir": "dist-electron",
+    "rootDir": "src-electron",
+    "types": ["node", "electron"]
+  },
+  "include": ["src-electron/**/*.ts", "src-electron/**/*.cts"]
+}

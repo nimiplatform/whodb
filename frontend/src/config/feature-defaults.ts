@@ -47,10 +47,10 @@ export const defaultFeatures: FeatureFlags = {
     aiChat: false,
     multiProfile: false,
     advancedDatabases: false,
-    contactUsPage: true, // Enabled in CE
+    contactUsPage: false, // Disabled in Nimi native desktop app
     settingsPage: true, // Enabled in CE
-    sampleDatabaseTour: true, // Enabled in CE
-    autoStartTourOnLogin: true, // Enabled in CE
+    sampleDatabaseTour: false, // Disabled so first launch opens cleanly into tables
+    autoStartTourOnLogin: false, // Disabled so first launch has zero onboarding popups
     sqlAgent: false,
     keyboardShortcutsHelp: true, // Enabled in CE
     platformFunnel: false,

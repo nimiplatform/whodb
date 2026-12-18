@@ -1,0 +1,78 @@
+schema_version: 2
+manifest_role: submitted-input
+profile: standalone
+app_id: io.github.nimiplatform.whodb
+public_slug: whodb
+carriers:
+  - native
+surface_tone: auto
+access_mode: guest-preview
+locales:
+  en:
+    display_name: WhoDB
+    summary: Lightweight SQL and NoSQL database explorer with an embedded pure-Go backend, ready-to-explore local SQLite workspace, ER schema graph, SQL scratchpad, and an on-demand Nimi AI SQL & Schema Copilot.
+  zh:
+    display_name: WhoDB 数据库浏览器
+    summary: 轻量级 SQL 与 NoSQL 数据库管理工具，内置纯 Go 引擎、开箱即用的本地 SQLite 示例库、ER 关系图、SQL 演练场，以及按需调用的 Nimi AI SQL 与架构助手。
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: sql_copilot
+    capability_contract: text.generate
+    label: AI SQL & Schema Copilot
+    description: Converts natural-language questions into schema-aware SQL queries with one-click Run in Scratchpad, explains query plans and schemas, and suggests index optimizations.
+    required: true
+storage_policy:
+  kind: app-owned-os-storage
+  os_storage_disclosure:
+    - path_pattern: Electron userData within the Nimi host profile (whodb-data/whodb-sample.db)
+      purpose: Ready-to-explore local SQLite sample database initialized on first launch inside the Nimi profile
+      expected_size_band: A few hundred KB to tens of MB depending on local edits
+    - path_pattern: Electron userData within the Nimi host profile (whodb-data/)
+      purpose: Local WhoDB workspace metadata, query scratchpad history, and connection profiles
+      expected_size_band: A few KB to tens of MB
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4447
+    host_source_directory: src-electron
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build:electron:production
+  test_command: pnpm run test:app
+  targets:
+    windows-x86_64:
+      payload_path: dist-electron-package/whodb-nimi-shell-win32-x64
+      runtime_entry: payload/whodb-nimi-shell.exe
+      build_command: pnpm run build:electron:production
+    macos-aarch64:
+      payload_path: dist-electron-package/whodb-nimi-shell-darwin-arm64
+      runtime_entry: payload/whodb-nimi-shell.app/Contents/MacOS/whodb-nimi-shell
+      build_command: pnpm run build:electron:production
+safety_profile:
+  intended_audience: general
+  content_descriptors: []
+  ai:
+    direct_interaction: true
+    interaction_notice: present
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: in-app-only
+        publication_control: not-applicable
+        in_product_notice: present
+        export_visible_marking: not-applicable
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: false
+    telemetry: []
+    third_party_account: none
+    user_content_sharing: none
+    commercial_features: []
+    sensitive_data_categories: []
+  high_impact_decision_uses: []
+metadata:
+  icon: assets/icon.png
+  author: Clidey and WhoDB contributors; Nimi adaptation contributors
+  homepage_url: https://github.com/nimiplatform/whodb
+  support_url: https://github.com/nimiplatform/whodb/issues

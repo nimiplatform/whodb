@@ -416,7 +416,7 @@ export function clearPersistedAuthStateV10(): void {
     if (typeof window === 'undefined' || getMigrationVersion() >= 10) {
       return;
     }
-    if (isDesktopApp()) {
+    if (isDesktopApp() || (typeof document !== 'undefined' && document.querySelector('nimi-shell') !== null)) {
       return;
     }
     localStorage.removeItem('persist:auth');

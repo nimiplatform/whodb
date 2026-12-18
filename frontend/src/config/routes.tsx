@@ -41,7 +41,7 @@ const GraphPage = lazy(() => import("../pages/graph/graph").then(m => ({ default
 const ExploreStorageUnit = lazy(() => import("../pages/storage-unit/explore-storage-unit").then(m => ({ default: m.ExploreStorageUnit })));
 const StorageUnitPage = lazy(() => import("../pages/storage-unit/storage-unit").then(m => ({ default: m.StorageUnitPage })));
 const RawExecutePage = lazy(() => import("../pages/raw-execute/raw-execute").then(m => ({ default: m.RawExecutePage })));
-const ChatPage = lazy(() => import("../pages/chat/chat").then(m => ({ default: m.ChatPage })));
+const NimiSqlCopilotPage = lazy(() => import("../nimi/NimiSqlCopilotPage").then(m => ({ default: m.NimiSqlCopilotPage })));
 const SettingsPage = __WHODB_EDITION__ === "ce"
     ? lazy(() => import("../pages/settings/settings").then(m => ({ default: m.SettingsPage })))
     : null;
@@ -51,7 +51,7 @@ const ChatRouteComponent: FC = () => {
     if (Agent) {
         return <Suspense fallback={<LoadingPage />}><Agent /></Suspense>;
     }
-    return <SourceSurfaceRoute surface="chat" component={<LazyRoute component={ChatPage} />} />;
+    return <SourceSurfaceRoute surface="chat" component={<LazyRoute component={NimiSqlCopilotPage} />} />;
 };
 
 // Wrapper component for lazy loaded routes

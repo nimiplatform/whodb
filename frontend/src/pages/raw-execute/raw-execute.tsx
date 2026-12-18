@@ -42,6 +42,7 @@ import {
     Separator,
     Sheet,
     SheetContent,
+    SheetTitle,
     Tabs,
     TabsContent,
     TabsList,
@@ -57,6 +58,7 @@ import {
     IconEdit as PencilIcon,
     IconPlay as PlayIcon,
     IconPlusCircle as PlusCircleIcon,
+    IconAi as SparklesIcon,
     IconXCircle as XCircleIcon,
     IconClose as XMarkIcon,
 } from '@clidey/ux';
@@ -78,6 +80,7 @@ import {
 } from "react";
 import { useLocation } from "react-router-dom";
 import { createPortal } from "react-dom";
+import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { v4 as uuidv4 } from 'uuid';
 import { useAI } from "../../components/ai";
 import { CodeEditor } from "../../components/editor";
@@ -97,6 +100,7 @@ import { ph } from "../../utils/privacy";
 import { WhoDBChatIcon } from "../../components/whodb-chat-icon";
 import { useSourceContract } from '../../hooks/useSourceContract';
 import { buildSourceParentRef } from '../../utils/source-refs';
+import { NimiSqlCopilotPanel } from '../../nimi/NimiSqlCopilotPanel';
 
 /** Raw-execute extensions — set via registerRawExecuteExtensions(). */
 let eeRawExecuteExtensions: {
@@ -114,6 +118,12 @@ export function registerRawExecuteExtensions(ext: {
     eeRawExecuteExtensions = ext;
 }
 
+type AutoRunQueryRequest = {
+    cellId: string;
+    query: string;
+    nonce: number;
+};
+
 type IRawExecuteCellProps = {
     cellId: string;
     onAdd: (cellId: string) => void;
@@ -122,6 +132,7 @@ type IRawExecuteCellProps = {
     cellData?: any;
     toolbarTarget?: HTMLDivElement | null;
     sqlSchema?: SQLNamespace;
+    autoRunRequest?: AutoRunQueryRequest | null;
 }
 
 enum ActionOptions {
@@ -284,7 +295,7 @@ const SQLHighlighter: FC<{ code: string }> = ({ code }) => {
 };
 
 
-const RawExecuteCell: FC<IRawExecuteCellProps> = ({ cellId, onAdd, onDelete, showTools, cellData, toolbarTarget, sqlSchema }) => {
+const RawExecuteCell: FC<IRawExecuteCellProps> = ({ cellId, onAdd, onDelete, showTools, cellData, toolbarTarget, sqlSchema, autoRunRequest }) => {
     const { t } = useTranslation('pages/raw-execute');
     const dispatch = useAppDispatch();
     const [mode, setMode] = useState<string>(cellData?.mode ?? ActionOptions.Query);
@@ -456,10 +467,26 @@ const RawExecuteCell: FC<IRawExecuteCellProps> = ({ cellId, onAdd, onDelete, sho
         }
     }, [
 	code,
+	currentId,
 	currentType,
 	mode,
 	doExecute
 ]);
+
+    const lastAutoRunNonceRef = useRef<number>(0);
+    useEffect(() => {
+        if (!autoRunRequest || autoRunRequest.cellId !== cellId || autoRunRequest.nonce === lastAutoRunNonceRef.current) {
+            return;
+        }
+        lastAutoRunNonceRef.current = autoRunRequest.nonce;
+        setCode(autoRunRequest.query);
+        const timer = window.setTimeout(() => {
+            handleRawExecute(autoRunRequest.query);
+        }, 0);
+        return () => {
+            window.clearTimeout(timer);
+        };
+    }, [autoRunRequest, cellId, handleRawExecute]);
 
     const handleConfirmExecute = useCallback(() => {
         if (pendingExecuteCode != null) {
@@ -882,7 +909,8 @@ const RawExecuteSubPage: FC<{
     cells: Record<string, any>;
     toolbarTarget?: HTMLDivElement | null;
     sqlSchema?: SQLNamespace;
-}> = ({ pageId, cellIds = [], cells = {}, toolbarTarget, sqlSchema }) => {
+    autoRunRequest?: AutoRunQueryRequest | null;
+}> = ({ pageId, cellIds = [], cells = {}, toolbarTarget, sqlSchema, autoRunRequest }) => {
     // Ensure cellIds is always an array
     const safeCellIds = cellIds || [];
     const dispatch = useAppDispatch();
@@ -915,6 +943,7 @@ const RawExecuteSubPage: FC<{
                                 cellData={cells[cellId]}
                                 toolbarTarget={index === 0 ? toolbarTarget : null}
                                 sqlSchema={sqlSchema}
+                                autoRunRequest={autoRunRequest}
                             />
                         </div>
                     ))
@@ -984,6 +1013,9 @@ export const RawExecutePage: FC = () => {
     const [confirmOpen, setConfirmOpen] = useState(false);
     const [pageToDelete, setPageToDelete] = useState<string | null>(null);
     const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+    const [copilotOpen, setCopilotOpen] = useState(false);
+    const [autoRunRequest, setAutoRunRequest] = useState<AutoRunQueryRequest | null>(null);
+    const autoRunNonceRef = useRef(1);
     const current = useAppSelector(state => state.auth.current);
     const schema = useAppSelector(state => state.database.schema);
     const {item} = useSourceContract(current?.Type);
@@ -1014,15 +1046,26 @@ export const RawExecutePage: FC = () => {
         }
     }, [dispatch]);
 
-    // Handle navigation state from chat
+    // Handle navigation state from chat / Nimi AI SQL Copilot
     const hasProcessedInitialQuery = useRef(false);
     useEffect(() => {
-        const state = location.state as { initialQuery?: string; targetPage?: string } | null;
+        const state = location.state as { initialQuery?: string; targetPage?: string; autoRun?: boolean } | null;
         if (state?.initialQuery && !hasProcessedInitialQuery.current && activePageId) {
             hasProcessedInitialQuery.current = true;
             if (state.targetPage === "new") {
-                // Page was already created with the query in chat.tsx, no need to add anything
-                // The new page should already be active and contain the query
+                // Page was already created with the query before navigating; optionally auto-run safe SQL
+                if (state.autoRun) {
+                    const activePage = pages.find(p => p.id === activePageId);
+                    const targetCellId = activePage?.cellIds?.[0];
+                    if (targetCellId) {
+                        autoRunNonceRef.current += 1;
+                        setAutoRunRequest({
+                            cellId: targetCellId,
+                            query: state.initialQuery,
+                            nonce: autoRunNonceRef.current,
+                        });
+                    }
+                }
             } else if (state.targetPage && state.targetPage !== "new") {
                 // Add to specific existing page and set it as active
                 dispatch(ScratchpadActions.addCellToPageAndActivate({ 
@@ -1037,7 +1080,7 @@ export const RawExecutePage: FC = () => {
                 }));
             }
         }
-    }, [location.state, activePageId, dispatch, pages.length]);
+    }, [location.state, activePageId, dispatch, pages]);
 
     // Handle target page highlighting (when no initial query, just highlighting)
     useEffect(() => {
@@ -1083,6 +1126,27 @@ export const RawExecutePage: FC = () => {
     const handleUpdatePageName = useCallback((changedPage: Page, newName: string) => {
         dispatch(ScratchpadActions.updatePageName({ pageId: changedPage.id, name: newName }));
     }, [dispatch]);
+
+    const activePage = useMemo(
+        () => pages.find(p => p.id === activePageId) ?? pages[0],
+        [pages, activePageId],
+    );
+    const activeCellId = activePage?.cellIds?.[0];
+    const activeCellCode = activeCellId ? (cells[activeCellId]?.code ?? '') : '';
+
+    const handleCopilotRunInScratchpad = useCallback((sql: string, autoRun: boolean) => {
+        if (!activeCellId) return;
+        dispatch(ScratchpadActions.updateCellCode({ cellId: activeCellId, code: sql }));
+        setCopilotOpen(false);
+        if (autoRun) {
+            autoRunNonceRef.current += 1;
+            setAutoRunRequest({
+                cellId: activeCellId,
+                query: sql,
+                nonce: autoRunNonceRef.current,
+            });
+        }
+    }, [activeCellId, dispatch]);
 
 
     return (
@@ -1132,7 +1196,19 @@ export const RawExecutePage: FC = () => {
                                             <p>{t('addPage')}</p>
                                         </Tip>
                                     </TabsList>
-                                    <div ref={setToolbarTarget} data-testid="scratchpad-toolbar" />
+                                    <div className="flex items-center gap-2">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setCopilotOpen(true)}
+                                            data-testid="scratchpad-ai-copilot-button"
+                                        >
+                                            <SparklesIcon className="w-4 h-4 mr-1.5" />
+                                            AI SQL Copilot
+                                        </Button>
+                                        <div ref={setToolbarTarget} data-testid="scratchpad-toolbar" />
+                                    </div>
                                 </div>
                                 <TabsContent value={activePageId ?? ""} className="h-full w-full mt-2">
                                     <AnimatePresence mode="wait">
@@ -1155,6 +1231,7 @@ export const RawExecutePage: FC = () => {
                                                     cells={cells}
                                                     toolbarTarget={page.id === activePageId ? toolbarTarget : null}
                                                     sqlSchema={sqlSchema}
+                                                    autoRunRequest={page.id === activePageId ? autoRunRequest : null}
                                                 />
                                             </motion.div>
                                         ))}
@@ -1165,6 +1242,20 @@ export const RawExecutePage: FC = () => {
                     </div>
                 </div>
             </div>
+            <Sheet open={copilotOpen} onOpenChange={setCopilotOpen}>
+                <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto" data-testid="scratchpad-ai-copilot-drawer">
+                    <VisuallyHidden>
+                        <SheetTitle>AI SQL &amp; Schema Copilot</SheetTitle>
+                    </VisuallyHidden>
+                    {copilotOpen && (
+                        <NimiSqlCopilotPanel
+                            compact
+                            activeSql={activeCellCode}
+                            onRunInScratchpad={handleCopilotRunInScratchpad}
+                        />
+                    )}
+                </SheetContent>
+            </Sheet>
             <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
               <AlertDialogContent>
                 <AlertDialogHeader>

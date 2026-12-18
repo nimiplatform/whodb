@@ -1,4 +1,4 @@
-//go:build !arm && !riscv64
+//go:build !arm && !riscv64 && cgo
 
 /*
  * Copyright 2026 Clidey, Inc.

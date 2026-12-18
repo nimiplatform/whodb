@@ -17,6 +17,7 @@
 import type { PayloadAction} from '@reduxjs/toolkit';
 import {createSlice} from '@reduxjs/toolkit';
 import { v4 as uuidv4 } from 'uuid';
+import { clearExplicitLogout } from '../nimi/local-session';
 
 export interface SourceCredentialValue {
   Key: string;
@@ -119,6 +120,7 @@ export const authSlice = createSlice({
   initialState,
   reducers: {
     login: (state, action: PayloadAction<SourceLoginPayload | LocalLoginProfile>) => {
+      clearExplicitLogout();
       const profile = normalizeProfile(action.payload);
       state.current = profile;
 

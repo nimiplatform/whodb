@@ -22,6 +22,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -182,21 +183,27 @@ func Run(config AppConfig, staticFiles embed.FS) {
 	}
 
 	settingsCfg := settings.Get()
+	nimiMode := isNimiCompanionMode()
 
-	if err := analytics.InitializeRuntime(analytics.Config{
-		APIKey:      env.PosthogAPIKey,
-		Host:        env.PosthogHost,
-		Environment: env.ApplicationEnvironment,
-		AppVersion:  env.ApplicationVersion,
-		Deployment:  config.AnalyticsDeployment,
-		Edition:     config.AnalyticsEdition,
-		Source:      "backend",
-	}, settingsCfg.MetricsEnabled, config.StartHeartbeat); err == nil {
-		defer analytics.Shutdown()
+	if !nimiMode {
+		if err := analytics.InitializeRuntime(analytics.Config{
+			APIKey:      env.PosthogAPIKey,
+			Host:        env.PosthogHost,
+			Environment: env.ApplicationEnvironment,
+			AppVersion:  env.ApplicationVersion,
+			Deployment:  config.AnalyticsDeployment,
+			Edition:     config.AnalyticsEdition,
+			Source:      "backend",
+		}, settingsCfg.MetricsEnabled, config.StartHeartbeat); err == nil {
+			defer analytics.Shutdown()
+		}
+		analytics.SetEnabled(settingsCfg.MetricsEnabled)
+	} else {
+		analytics.SetEnabled(false)
 	}
-	analytics.SetEnabled(settingsCfg.MetricsEnabled)
 
 	src.InitializeEngine()
+	configureNimiCompanionApp(&config)
 	if !env.IsEnterpriseEdition && mode == "server" {
 		profileCount := 0
 		profiles := src.GetLoginProfiles()
@@ -216,12 +223,17 @@ func Run(config AppConfig, staticFiles embed.FS) {
 	stopSessionCleanup := auth.EnsureSessionStore()
 
 	r := router.InitializeRouter(config.Schema, config.GraphQLAuthorization, config.HTTPHandlers, config.Middlewares, config.PublicPaths, staticFiles)
+	handler := wrapWithNimiHostKey(r, nimiHostKey())
 
 	port := resolvePort()
+	listenAddr := ":" + port
+	if overrideAddr := nimiListenAddr(); overrideAddr != "" {
+		listenAddr = overrideAddr
+	}
 
 	srv := &http.Server{
-		Addr:              ":" + port,
-		Handler:           r,
+		Addr:              listenAddr,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Minute,
@@ -232,17 +244,29 @@ func Run(config AppConfig, staticFiles embed.FS) {
 		IdleTimeout: 620 * time.Second,
 	}
 
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		log.Fatalf("server listen error: %s\n", err)
+	}
+
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+		port = fmt.Sprintf("%d", tcpAddr.Port)
+		emitNimiReadyPort(tcpAddr.Port)
+	}
+
 	go func() {
 		log.Debug("Almost there...")
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server error: %s\n", err)
 		}
 	}()
 
-	// Brief pause to let ListenAndServe bind the port before printing the welcome banner
-	time.Sleep(2 * time.Second)
-	for _, line := range welcomeBannerLines(port) {
-		log.Always(line)
+	if !nimiMode {
+		// Brief pause to let ListenAndServe bind the port before printing the welcome banner
+		time.Sleep(2 * time.Second)
+		for _, line := range welcomeBannerLines(port) {
+			log.Always(line)
+		}
 	}
 
 	quit := make(chan os.Signal, 1)

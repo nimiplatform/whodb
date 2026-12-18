@@ -1,4 +1,4 @@
-//go:build !arm && !riscv64
+//go:build !arm && !riscv64 && cgo
 
 package graph
 

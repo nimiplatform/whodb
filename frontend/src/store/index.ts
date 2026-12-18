@@ -33,6 +33,7 @@ import { exploreConditionsReducers } from './explore-conditions';
 import { runMigrations } from './migrations';
 import { stripProfileSecrets } from '../utils/credential-secrets';
 import { isDesktopApp } from '../utils/external-links';
+import { isDesktopScheme } from '../utils/auth-headers';
 
 // Run migrations before initializing the store
 runMigrations();
@@ -182,7 +183,7 @@ const migrateSettings = async (state: any) => {
 
 const PERSIST_THROTTLE = 2000;
 
-const authReducer: Reducer<IAuthState> = isDesktopApp()
+const authReducer: Reducer<IAuthState> = (isDesktopApp() || isDesktopScheme())
   ? persistReducer({ key: "auth", storage, transforms: [authPersistTransform] }, authReducers) as unknown as Reducer<IAuthState>
   : authReducers;
 

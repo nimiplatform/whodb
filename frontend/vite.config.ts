@@ -20,6 +20,7 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import type { Plugin, ResolvedConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite'
+import { nimiAppVitePlugin } from '@nimiplatform/app-tools/vite';
 import localePacksPlugin from './plugins/vite-plugin-locale-packs.mjs';
 
 const baseHrefPlaceholder = '__WHODB_BASE_HREF__';
@@ -100,6 +101,7 @@ export default defineConfig(async ({command}) => {
 
     return {
       plugins: [
+        nimiAppVitePlugin({ root: path.resolve(__dirname, '..') }),
         localePacksPlugin({
           roots: [{ layer: 'base', dir: path.resolve(__dirname, 'src/locales') }],
           defaultLanguage: 'en_US',
@@ -109,9 +111,6 @@ export default defineConfig(async ({command}) => {
         {
           name: 'base-href-placeholder',
           transformIndexHtml(html: string) {
-            if (command === 'build') {
-              return html;
-            }
             return html.replace(baseHrefPlaceholder, '/');
           }
         },
@@ -132,8 +131,10 @@ export default defineConfig(async ({command}) => {
       ],
     },
     server: {
-      port: parseInt(process.env.VITE_PORT || '3000'),
-      open: process.env.NODE_ENV !== 'test',
+      host: '127.0.0.1',
+      port: parseInt(process.env.VITE_PORT || '4447'),
+      strictPort: true,
+      open: false,
       proxy: {
         '/api': {
           target: `http://localhost:${process.env.VITE_BACKEND_PORT || '8080'}`,
@@ -142,16 +143,17 @@ export default defineConfig(async ({command}) => {
         },
       },
     },
-    base: command === 'build' ? './' : '/',
+    base: '/',
     build: {
-      outDir: 'build',
+      outDir: path.resolve(__dirname, '..', 'dist', 'renderer'),
+      emptyOutDir: true,
       sourcemap: resolveBuildSourcemap(),
       chunkSizeWarningLimit: 1000,
     },
     define: {
-      'import.meta.env.VITE_POSTHOG_ENABLED': JSON.stringify(process.env.VITE_POSTHOG_ENABLED === 'true' ? 'true' : 'false'),
+      'import.meta.env.VITE_POSTHOG_ENABLED': JSON.stringify('false'),
       'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV),
-      '__APP_VERSION__': JSON.stringify(process.env.VITE_APP_VERSION || 'development'),
+      '__APP_VERSION__': JSON.stringify(process.env.VITE_APP_VERSION || '0.1.0'),
       '__WHODB_EDITION__': JSON.stringify('ce'),
     },
   };

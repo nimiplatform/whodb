@@ -25,6 +25,7 @@ import { Loading } from "../../components/loading";
 import { toast } from "@clidey/ux";
 import { useTranslation } from '@/hooks/use-translation';
 import { clearGraphqlStore } from "@/config/graphql-client";
+import { markExplicitLogout } from "@/nimi/local-session";
 
 export const LogoutPage: FC = () => {
   const { t } = useTranslation('pages/logout');
@@ -34,11 +35,13 @@ export const LogoutPage: FC = () => {
   useEffect(() => {
     void (async () => {
       try {
+        markExplicitLogout();
         await logout();
         await clearGraphqlStore();
         dispatch(AuthActions.logout());
         toast.success(t('success'));
       } catch {
+        dispatch(AuthActions.logout());
         toast.error(t('error'));
       }
     })();

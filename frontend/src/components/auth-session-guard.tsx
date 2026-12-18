@@ -23,50 +23,61 @@ import { SourceSessionDocument } from '@graphql';
 import { AuthActions } from '../store/auth';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { isDesktopApp } from '../utils/external-links';
+import { isDesktopScheme } from '../utils/auth-headers';
+import {
+  ensureLocalSampleDatabaseSession,
+  hasExplicitlyLoggedOut,
+} from '../nimi/local-session';
 
 interface AuthSessionGuardProps {
   children: ReactNode;
 }
 
-/**
- * Restores CE UI auth state from the backend-owned browser session.
- *
- * Checks the session at most once, on mount, deliberately excluding
- * `loggedIn` from the effect's dependency array: this component wraps
- * `PrivateRoute`'s `<Outlet/>` and stays mounted across in-app navigation
- * *and* across login/logout, so a `loggedIn`-reactive effect would re-fire
- * on every `AuthActions.login()`/`logout()` dispatch — racing with (and
- * clobbering) in-flight profile/database switches, and re-showing the
- * loading view mid-navigation on `/logout` right as it navigates to
- * `/login` (observed as Playwright `net::ERR_ABORTED` on that navigation).
- * Once the mount check completes, redirect/render decisions read `loggedIn`
- * directly so they still reflect logins/logouts dispatched elsewhere — this
- * component just never re-fetches the session to do so. Session expiry
- * mid-session is already handled separately by the GraphQL error link's
- * unauthenticated-response auto-login.
- *
- * The mount check itself is skipped when Redux already reports a logged-in
- * profile — this component first mounts right after the login page's own
- * `AuthActions.login()` dispatch (with the full profile — Hostname,
- * Password, etc.), and `SourceSession` only carries Id/SourceType/Database.
- * Dispatching that minimal payload here would clobber the credentials the
- * login flow just stored, breaking any later profile/database switch that
- * needs them.
- */
 export const AuthSessionGuard: FC<AuthSessionGuardProps> = ({ children }) => {
   const dispatch = useAppDispatch();
   const loggedIn = useAppSelector(state => state.auth.status === 'logged-in');
   const desktopApp = isDesktopApp();
+  const desktopScheme = isDesktopScheme();
   const [checking, setChecking] = useState(true);
   const [loadSourceSession] = useLazyQuery(SourceSessionDocument, { fetchPolicy: 'no-cache' });
 
   useEffect(() => {
-    if (desktopApp || loggedIn) {
+    if (loggedIn) {
       setChecking(false);
       return;
     }
 
     let mounted = true;
+
+    // In Nimi native Electron mode, first launch auto-opens the ready-to-explore
+    // local SQLite sample database stored in Electron userData (unless the user
+    // explicitly clicked Disconnect to switch databases).
+    if (desktopScheme) {
+      if (hasExplicitlyLoggedOut()) {
+        setChecking(false);
+        return;
+      }
+      void ensureLocalSampleDatabaseSession().then((result) => {
+        if (!mounted) return;
+        if (result.ready && result.profile) {
+          dispatch(AuthActions.login(result.profile));
+        }
+        setChecking(false);
+      }).catch(() => {
+        if (mounted) {
+          setChecking(false);
+        }
+      });
+      return () => {
+        mounted = false;
+      };
+    }
+
+    if (desktopApp) {
+      setChecking(false);
+      return;
+    }
+
     void loadSourceSession().then(({ data }) => {
       if (!mounted) {
         return;
@@ -95,8 +106,8 @@ export const AuthSessionGuard: FC<AuthSessionGuardProps> = ({ children }) => {
     return () => {
       mounted = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally excludes `loggedIn`; see comment above
-  }, [desktopApp, dispatch, loadSourceSession]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally excludes `loggedIn`
+  }, [desktopApp, desktopScheme, dispatch, loadSourceSession]);
 
   if (checking) {
     return (

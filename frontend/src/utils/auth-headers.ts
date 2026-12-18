@@ -97,10 +97,18 @@ function withCSRFCookieFallback(headers: Record<string, string>): Record<string,
  * where cookies might not be properly supported.
  */
 export function isDesktopScheme(): boolean {
-    // Check if Wails bindings are available - more reliable than protocol check
     if (typeof window !== 'undefined') {
         const wailsGo = (window as any).go;
         if (wailsGo?.main?.App || wailsGo?.common?.App) {
+            return true;
+        }
+        // In Nimi native Electron carrier, Electron strips Set-Cookie headers on the
+        // companion proxy so requests authenticate via the Authorization header.
+        if (
+            window.location.hostname === 'whodb.invalid'
+            || window.location.port === '4447'
+            || (typeof document !== 'undefined' && document.querySelector('nimi-shell') !== null)
+        ) {
             return true;
         }
     }
@@ -146,11 +154,14 @@ export function getAuthorizationHeader(): string | null {
     const hasInlineSecrets = Boolean(current.Password || current.AccessToken)
       || current.Values.some(value => isSecretCredentialKey(value.Key) && Boolean(value.Value));
 
-    // After a desktop restart Redux intentionally has no secret fields. Send an
-    // ID-only payload so the backend resolves the OS keyring entry instead of
-    // treating the sanitized profile as incomplete inline credentials. While a
-    // profile still has secrets in memory, retain the full-header fallback.
-    const tokenPayload = current.Saved || (current.Id && !hasInlineSecrets) ? {
+    // Saved/builtin profiles resolve server-side by ID. Non-saved local connections
+    // (such as SQLite file paths without passwords) send inline credentials directly.
+    const tokenPayload = current.Saved ? {
+      Id: current.Id,
+      Values: current.SourceType === 'Sqlite3'
+        ? {}
+        : (current.Database ? { Database: current.Database } : {}),
+    } : (!hasInlineSecrets && current.Id && current.SourceType !== 'Sqlite3' && Object.keys(values).length === 0) ? {
       Id: current.Id,
       Values: current.Database ? { Database: current.Database } : {},
     } : {
