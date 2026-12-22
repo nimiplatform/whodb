@@ -26,3 +26,4 @@ Dockerfile* text eol=lf
 *.dll binary
 *.so binary
 *.dylib binary
+LICENSE -text
