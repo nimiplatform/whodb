@@ -45,7 +45,6 @@ export type MobileAppPlatform = 'ios' | 'android';
 
 const runtimeAppType = () => isDesktopApp() ? 'desktop' : mobileAppPlatform ? 'mobile' : 'web';
 const runtimePlatform = () => isDesktopApp() ? 'wails' : mobileAppPlatform ?? 'browser';
-let remoteAnalyticsHostAllowlist: readonly string[] | null = null;
 
 const posthogKey = "phc_sX6xWXFJLfbdT2E79kXedGXYAj7Ex5kWcVbMDGeAbNBj";
 // Keep clearing storage from the retired SDK after the ingestion project changes.
@@ -54,28 +53,8 @@ const apiHost = "https://z.clidey.com";
 const getEnvEnvironment = () => import.meta.env.MODE ?? 'development';
 const getBuildEdition = () => getEdition();
 const isE2ETest = () => import.meta.env.VITE_E2E_TEST === 'true';
-const remoteAnalyticsEnabled = () => import.meta.env.VITE_POSTHOG_ENABLED === 'true';
-const localHostPattern = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[?::1\]?|.+\.local)$/i;
-const privateHostPattern = /^(10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})$/;
 
-const isLocalAnalyticsHost = () => {
-    if (typeof window === 'undefined') {
-        return true;
-    }
-    const hostname = window.location.hostname;
-    return localHostPattern.test(hostname) || privateHostPattern.test(hostname);
-};
-
-/**
- * Restricts remote analytics to the given public hostnames. Call at boot when
- * one build serves several hosts and only some of them should report events.
- * Passing null restores the default (any non-local host).
- */
-export const setRemoteAnalyticsHostAllowlist = (hosts: readonly string[] | null): void => {
-    remoteAnalyticsHostAllowlist = hosts;
-};
-
-/** Reports whether events may be sent to the remote PostHog instance in this runtime. */
+/** The Nimi build never authorizes remote analytics, regardless of host or stored consent. */
 export const remoteAnalyticsAllowed = () => {
     return false;
 };

@@ -170,13 +170,9 @@ class HealthCheckService {
         this.nextCheckAt = null;
         if (this.isRunning) {
             this.nextCheckAt = Date.now() + this.currentInterval;
-            this.intervalId = setTimeout(async () => {
+            this.intervalId = setTimeout(() => {
                 this.nextCheckAt = null;
-                try {
-                    await this.performHealthCheck();
-                } finally {
-                    this.reschedule();
-                }
+                void this.forceCheck();
             }, this.currentInterval);
         }
     }

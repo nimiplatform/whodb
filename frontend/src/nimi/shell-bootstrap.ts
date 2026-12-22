@@ -1,19 +1,6 @@
+import { getNimiShell, waitForNimiShell } from '@nimiplatform/app-shell';
 import { registerNimiShellElements } from '@nimiplatform/app-shell/runtime';
 import { installNimiScopeGuard } from './scope-guard';
-
-export {
-  getNimiScopeState,
-  installNimiScopeGuard,
-  isNimiRevocationReasonCode,
-  NIMI_REVOCATION_REASON_CODES,
-  resetNimiScopeStateForTests,
-  resolveUnifiedViewKey,
-  subscribeNimiScopeState,
-  type NimiRevokedDetail,
-  type NimiScopeChangeDetail,
-  type NimiScopeStateSnapshot,
-  type NimiStateChangeDetail,
-} from './scope-guard';
 
 declare const __NIMI_APP_SHELL_BOOTSTRAP__: unknown;
 
@@ -43,7 +30,10 @@ export function initNimiShellForNativeRenderer(): void {
 
   registerNimiShellElements();
 
-  if (typeof window !== 'undefined') {
-    installNimiScopeGuard(window);
+  const shell = getNimiShell();
+  if (shell?.ready) {
+    installNimiScopeGuard(shell);
+  } else {
+    void waitForNimiShell({ timeoutMs: 0 }).then(installNimiScopeGuard);
   }
 }

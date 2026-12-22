@@ -9,7 +9,8 @@ try {
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, 'package.json'), '{"type":"commonjs"}\n');
 
-    execFileSync('node_modules/.bin/tsc', [
+    execFileSync(process.execPath, [
+        'node_modules/typescript/bin/tsc',
         '--module', 'CommonJS',
         '--target', 'ES2022',
         '--moduleResolution', 'bundler',
@@ -25,7 +26,7 @@ try {
         'src/config/analytics-sanitize.test.ts',
     ], { stdio: 'inherit' });
 
-    execFileSync('node', [join(outDir, 'config/analytics-sanitize.test.js')], { stdio: 'inherit' });
+    execFileSync(process.execPath, [join(outDir, 'config/analytics-sanitize.test.js')], { stdio: 'inherit' });
 } finally {
     rmSync(outDir, { recursive: true, force: true });
 }

@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -16,10 +17,7 @@ import {
 import {
   getNimiScopeState,
   installNimiScopeGuard,
-  isNimiRevocationReasonCode,
-  NIMI_REVOCATION_REASON_CODES,
   resetNimiScopeStateForTests,
-  resolveUnifiedViewKey,
   subscribeNimiScopeState,
 } from './scope-guard';
 import {
@@ -315,6 +313,8 @@ function makeSignedInSnapshot(
 ): NimiAppSessionSnapshot {
   const scope = makeMockScope('connection-1');
   return {
+    webView: null,
+    pendingRevocation: false,
     identity: {
       status: 'signed-in',
       user: { displayName: 'Test User', accountId: 'acct-1' },
@@ -327,273 +327,73 @@ function makeSignedInSnapshot(
     },
     busy: 'none',
     issue: null,
-    pendingRevocation: false,
-    webView: null,
+    revoked: false,
+    view: { viewKey: scope.viewKey, scope },
     ...overrides,
   };
 }
 
-describe('Nimi lifecycle (@nimiplatform/app-shell@0.27.0) and local sample database session', () => {
-  it('resolves unified viewKey precedence without comparing scope.viewKey vs webView.viewKey or identity.viewKey', () => {
-    const scope = makeMockScope('connection-42');
-    const desktopConnectedSnapshot = makeSignedInSnapshot({
-      runtime: { status: 'connected', scope },
-      webView: null,
-    });
-    const webRetainedSnapshot = makeSignedInSnapshot({
-      runtime: { status: 'recovering' },
-      webView: { viewKey: 'webview-7', scope: null },
-    });
-
-    expect(resolveUnifiedViewKey('explicit-detail-key', webRetainedSnapshot, scope)).toBe('explicit-detail-key');
-    expect(resolveUnifiedViewKey(null, webRetainedSnapshot, scope)).toBe('webview-7');
-    expect(resolveUnifiedViewKey(null, desktopConnectedSnapshot, scope)).toBe('connection-42');
-    expect(resolveUnifiedViewKey(null, desktopConnectedSnapshot)).toBe('connection-42');
-    // Explicit null scope on Desktop (`webView: null`) never leaks stale `connection-*` from an older snapshot.
-    expect(resolveUnifiedViewKey(null, desktopConnectedSnapshot, null)).toBeNull();
-
-    // Never falls back to identity.viewKey when runtime is disconnected and webView is null.
-    const desktopDisconnectedSnapshot = makeSignedInSnapshot({
-      runtime: { status: 'disconnected' },
-      webView: null,
-    });
-    expect(resolveUnifiedViewKey(null, desktopDisconnectedSnapshot, null)).toBeNull();
-  });
-
-  it('keeps Desktop webView === null consistent across nimi:scope-change and same-tick nimi:state-change', () => {
+describe('Nimi lifecycle (@nimiplatform/app-shell@0.28.0) and local sample database session', () => {
+  it('reads a connected Desktop snapshot before any event and stops observing on disposal', () => {
     resetNimiScopeStateForTests();
-    const target = new EventTarget();
+    const target = Object.assign(new EventTarget(), { snapshot: makeSignedInSnapshot() });
     const dispose = installNimiScopeGuard(target);
-
-    const scope1 = makeMockScope('connection-1');
-    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
-      detail: { scope: scope1, viewKey: 'connection-1', retained: false, reason: 'connected' },
+    const notify = vi.fn();
+    const unsubscribe = subscribeNimiScopeState(notify);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+      hasActiveScope: true, viewKey: 'connection-1', clearPrivateOutput: false,
     }));
-    const afterScopeConnected = getNimiScopeState();
-    expect(afterScopeConnected.hasActiveScope).toBe(true);
-    expect(afterScopeConnected.viewKey).toBe('connection-1');
-    expect(afterScopeConnected.webViewPresent).toBe(false);
-
-    target.dispatchEvent(new CustomEvent('nimi:state-change', {
-      detail: {
-        snapshot: makeSignedInSnapshot({
-          runtime: { status: 'connected', scope: scope1 },
-          webView: null,
-        }),
-      },
-    }));
-    const afterStateConnected = getNimiScopeState();
-    expect(afterStateConnected.hasActiveScope).toBe(true);
-    expect(afterStateConnected.viewKey).toBe('connection-1');
-    expect(afterStateConnected.webViewPresent).toBe(false);
-    expect(afterStateConnected.revocationLatched).toBe(false);
-
-    // Transient disconnect on Desktop (`webView === null`) stays consistent across both same-tick events.
-    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
-      detail: { scope: null, viewKey: null, retained: true, reason: 'transient-disconnect' },
-    }));
-    target.dispatchEvent(new CustomEvent('nimi:state-change', {
-      detail: {
-        snapshot: makeSignedInSnapshot({
-          runtime: { status: 'recovering' },
-          webView: null,
-        }),
-      },
-    }));
-    const afterTransient = getNimiScopeState();
-    expect(afterTransient.hasActiveScope).toBe(false);
-    expect(afterTransient.viewKey).toBeNull();
-    expect(afterTransient.retained).toBe(true);
-    expect(afterTransient.reason).toBe('transient-disconnect');
-    expect(afterTransient.revocationLatched).toBe(false);
-    expect(afterTransient.webViewPresent).toBe(false);
-
     dispose();
-  });
-
-  it('enforces revocation-first for pendingRevocation and all 6 canonical app-shell@0.27.0 revocation codes', () => {
-    expect(NIMI_REVOCATION_REASON_CODES.size).toBe(6);
-    const canonicalCodes = [
-      'RUNTIME_CLIENT_SOURCE_PAUSED',
-      'RUNTIME_CLIENT_NOT_ADMITTED',
-      'SOURCE_NOT_ALLOWED',
-      'RUNTIME_CLIENT_CONTEXT_INVALID',
-      'PRIMARY_RUNTIME_BINDING_CHANGED',
-      'RUNTIME_CLIENT_SOURCE_CHANGED',
-    ];
-    for (const code of canonicalCodes) {
-      expect(isNimiRevocationReasonCode(code)).toBe(true);
-      resetNimiScopeStateForTests();
-      const target = new EventTarget();
-      const dispose = installNimiScopeGuard(target);
-
-      target.dispatchEvent(new CustomEvent('nimi:state-change', {
-        detail: {
-          snapshot: makeSignedInSnapshot({
-            issue: { area: 'runtime', message: 'revoked', reasonCode: code },
-            pendingRevocation: false,
-            webView: null,
-          }),
-        },
-      }));
-
-      const state = getNimiScopeState();
-      expect(state.revocationLatched).toBe(true);
-      expect(state.hasActiveScope).toBe(false);
-      expect(state.retained).toBe(false);
-      expect(state.reason).toBe('revoked');
-      expect(state.revocationReasonCode).toBe(code);
-      dispose();
-    }
-
-    // snapshot.pendingRevocation === true latches even without an issue reasonCode.
-    resetNimiScopeStateForTests();
-    const target = new EventTarget();
-    const dispose = installNimiScopeGuard(target);
-    target.dispatchEvent(new CustomEvent('nimi:state-change', {
-      detail: {
-        snapshot: makeSignedInSnapshot({
-          pendingRevocation: true,
-          issue: null,
-          webView: null,
-        }),
-      },
-    }));
-    expect(getNimiScopeState().revocationLatched).toBe(true);
-    expect(getNimiScopeState().pendingRevocation).toBe(true);
-    expect(getNimiScopeState().hasActiveScope).toBe(false);
-    expect(getNimiScopeState().reason).toBe('revoked');
-    dispose();
-  });
-
-  it('preserves active revocationLatched on non-explicit identity: signed-out and clears ONLY on explicit runtime.reason === signed-out', () => {
-    resetNimiScopeStateForTests();
-    const target = new EventTarget();
-    const clearedHistoryEvents: string[] = [];
-    const unsubscribe = subscribeNimiScopeState((state) => {
-      if (!state.retained && (state.revocationLatched || state.reason === 'signed-out')) {
-        clearedHistoryEvents.push(state.reason ?? 'unknown');
-      }
-    });
-    const dispose = installNimiScopeGuard(target);
-
-    // 1. Start with an active Desktop session.
-    const scope1 = makeMockScope('connection-1');
-    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
-      detail: { scope: scope1, viewKey: 'connection-1', retained: false, reason: 'connected' },
-    }));
-    target.dispatchEvent(new CustomEvent('nimi:state-change', {
-      detail: { snapshot: makeSignedInSnapshot({ runtime: { status: 'connected', scope: scope1 }, webView: null }) },
-    }));
-    expect(getNimiScopeState().hasActiveScope).toBe(true);
-    expect(getNimiScopeState().revocationLatched).toBe(false);
-
-    // 2. Same-tick unexpected sign-out: nimi:revoked -> nimi:scope-change(revoked) -> nimi:state-change(identity: signed-out, runtime.reason undefined).
-    target.dispatchEvent(new CustomEvent('nimi:revoked', {
-      detail: { reasonCode: undefined },
-    }));
-    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
-      detail: { scope: null, viewKey: null, retained: false, reason: 'revoked' },
-    }));
-    target.dispatchEvent(new CustomEvent('nimi:state-change', {
-      detail: {
-        snapshot: {
-          identity: { status: 'signed-out' },
-          runtime: { status: 'disconnected' },
-          busy: 'none',
-          issue: null,
-          pendingRevocation: false,
-          webView: null,
-        } satisfies NimiAppSessionSnapshot,
-      },
-    }));
-
-    // Active revocationLatched MUST be preserved on non-explicit identity: signed-out!
-    expect(getNimiScopeState().revocationLatched).toBe(true);
-    expect(getNimiScopeState().reason).toBe('revoked');
-    expect(getNimiScopeState().hasActiveScope).toBe(false);
-    expect(getNimiScopeState().retained).toBe(false);
-    expect(clearedHistoryEvents.length).toBeGreaterThan(0);
-
-    // 3. Explicit runtime.reason === 'signed-out' MUST NOT clear while pendingRevocation === true.
-    target.dispatchEvent(new CustomEvent('nimi:state-change', {
-      detail: {
-        snapshot: {
-          identity: { status: 'signed-out' },
-          runtime: { status: 'disconnected', reason: 'signed-out' },
-          busy: 'none',
-          issue: null,
-          pendingRevocation: true,
-          webView: null,
-        } satisfies NimiAppSessionSnapshot,
-      },
-    }));
-    expect(getNimiScopeState().revocationLatched).toBe(true);
-
-    // 4. Explicit runtime.reason === 'signed-out' MUST NOT clear while a revocation issue.reasonCode is present.
-    target.dispatchEvent(new CustomEvent('nimi:state-change', {
-      detail: {
-        snapshot: {
-          identity: { status: 'signed-out' },
-          runtime: { status: 'disconnected', reason: 'signed-out' },
-          busy: 'none',
-          issue: { area: 'runtime', message: 'paused', reasonCode: 'RUNTIME_CLIENT_SOURCE_PAUSED' },
-          pendingRevocation: false,
-          webView: null,
-        } satisfies NimiAppSessionSnapshot,
-      },
-    }));
-    expect(getNimiScopeState().revocationLatched).toBe(true);
-
-    // 5. Explicit runtime.reason === 'signed-out' with pendingRevocation === false and no revocation issue clears revocationLatched.
-    target.dispatchEvent(new CustomEvent('nimi:state-change', {
-      detail: {
-        snapshot: {
-          identity: { status: 'signed-out' },
-          runtime: { status: 'disconnected', reason: 'signed-out' },
-          busy: 'none',
-          issue: null,
-          pendingRevocation: false,
-          webView: null,
-        } satisfies NimiAppSessionSnapshot,
-      },
-    }));
-    expect(getNimiScopeState().revocationLatched).toBe(false);
-    expect(getNimiScopeState().reason).toBe('signed-out');
-    expect(getNimiScopeState().hasActiveScope).toBe(false);
-
+    target.snapshot = makeSignedInSnapshot({ view: null, revoked: true });
+    target.dispatchEvent(new Event('nimi:state-change'));
+    expect(notify).toHaveBeenCalledTimes(1);
     unsubscribe();
+  });
+
+  it('uses Shell revocation even after a cleared issue and allows confirmed sign-out', () => {
+    resetNimiScopeStateForTests();
+    const target = Object.assign(new EventTarget(), {
+      snapshot: makeSignedInSnapshot({ revoked: true, view: null, issue: null }),
+    });
+    const dispose = installNimiScopeGuard(target);
+    expect(getNimiScopeState()).toMatchObject({
+      revocationLatched: true, hasActiveScope: false, clearPrivateOutput: true, reason: 'revoked',
+    });
+    const signedOut = makeSignedInSnapshot({
+      identity: { status: 'signed-out' }, runtime: { status: 'disconnected', reason: 'signed-out' }, view: null,
+    });
+    target.snapshot = { ...signedOut, pendingRevocation: true, revoked: true };
+    target.dispatchEvent(new Event('nimi:state-change'));
+    expect(getNimiScopeState().reason).toBe('revoked');
+    target.snapshot = signedOut;
+    target.dispatchEvent(new Event('nimi:state-change'));
+    expect(getNimiScopeState()).toMatchObject({
+      revocationLatched: false, clearPrivateOutput: true, reason: 'signed-out',
+    });
     dispose();
   });
 
-  it('preserves workspace state on transient nimi:scope-change({ scope: null, retained: true })', () => {
+  it('preserves copilot output during connection loss and clears it on identity replacement', () => {
     resetNimiScopeStateForTests();
-    const target = new EventTarget();
-    const observed: Array<{ hasActiveScope: boolean; retained: boolean }> = [];
-    const localWorkspace = {
-      activeConnection: 'Sample SQLite Database',
-      scratchpadQuery: 'SELECT * FROM orders;',
-    };
-
-    const dispose = installNimiScopeGuard(target, (snapshot) => {
-      observed.push({ hasActiveScope: snapshot.hasActiveScope, retained: snapshot.retained });
+    const initial = makeSignedInSnapshot();
+    const target = Object.assign(new EventTarget(), { snapshot: initial });
+    const dispose = installNimiScopeGuard(target);
+    target.snapshot = { ...initial, view: null, runtime: { status: 'recovering' } };
+    target.dispatchEvent(new Event('nimi:state-change'));
+    expect(getNimiScopeState()).toMatchObject({
+      hasActiveScope: false, viewKey: null, revocationLatched: false, clearPrivateOutput: false,
     });
-
-    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
-      detail: { scope: makeMockScope('connection-1'), viewKey: 'connection-1', retained: false, reason: 'connected' },
-    }));
-    expect(getNimiScopeState().hasActiveScope).toBe(true);
-
-    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
-      detail: { scope: null, viewKey: null, retained: true, reason: 'transient-disconnect' },
-    }));
-    expect(getNimiScopeState().hasActiveScope).toBe(false);
-    expect(getNimiScopeState().retained).toBe(true);
-    expect(getNimiScopeState().eventCount).toBe(2);
-    // Transient disconnect must never wipe active DB connections or Scratchpad queries.
-    expect(localWorkspace.activeConnection).toBe('Sample SQLite Database');
-    expect(localWorkspace.scratchpadQuery).toBe('SELECT * FROM orders;');
-    expect(observed).toHaveLength(2);
+    target.snapshot = { ...target.snapshot, view: { viewKey: 'web-1', scope: null } };
+    target.dispatchEvent(new Event('nimi:state-change'));
+    expect(getNimiScopeState()).toMatchObject({ retained: true, clearPrivateOutput: false });
+    target.snapshot = makeSignedInSnapshot({
+      identity: { status: 'signed-in', user: null, viewKey: 'identity-2', signal: new AbortController().signal },
+    });
+    target.dispatchEvent(new Event('nimi:state-change'));
+    expect(getNimiScopeState()).toMatchObject({ hasActiveScope: true, clearPrivateOutput: true });
+    target.snapshot = makeSignedInSnapshot({ identity: { status: 'signed-out' }, runtime: { status: 'disconnected' }, view: null });
+    target.dispatchEvent(new Event('nimi:state-change'));
+    expect(getNimiScopeState()).toMatchObject({ reason: 'signed-out', revocationLatched: false });
     dispose();
   });
 

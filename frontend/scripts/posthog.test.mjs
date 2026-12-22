@@ -17,11 +17,7 @@ async function harness({ consent, host = 'app.example.test', enabled = true, e2e
     };
     const context = vm.createContext({
         AbortController, crypto: { randomUUID },
-        fetch: async (url, { body, ...options }) => {
-            const { api_key, ...event } = JSON.parse(body);
-            assert.ok(api_key);
-            captured.push({ url, options, ...event });
-        },
+        fetch: async (...args) => { captured.push(args); },
         window: {
             location: { hostname: host }, localStorage: browserStorage, sessionStorage: browserStorage,
             addEventListener: (name, listener) => { listeners[name] = listener; },
@@ -92,151 +88,107 @@ test('no implicit grant or identifier on upgrade, even on the production host', 
     }
 });
 
-test('separate opt-ins use distinct IDs and send only explicit events to the relay', async () => {
-    const h = await harness();
+test('Nimi refuses new grants and never contacts a relay, even with the upstream flag enabled', async () => {
+    const h = await harness({enabled: true});
+    assert.equal(h.api.remoteAnalyticsAllowed(), false);
+    assert.equal(h.api.analyticsChoiceAvailable(), false);
+    h.api.setAnalyticsChoice('product', true);
+    h.api.setAnalyticsChoice('diagnostics', true);
+    await emitBoth(h);
+    assert.equal(h.storage.has(product), false);
+    assert.equal(h.storage.has(diagnostics), false);
+    assert.equal(h.captured.length, 0);
+    assert.equal(h.context.window.__WHODB_ANALYTICS_DEBUG__, undefined);
+});
+
+test('E2E choices keep independent identifiers and sanitized events only in local debug output', async () => {
+    const h = await harness({e2e: true});
+    assert.equal(h.api.remoteAnalyticsAllowed(), false);
     h.api.setAnalyticsChoice('product', true);
     await emitBoth(h);
     await h.api.trackFrontendEvent('private.custom.event');
-    assert.equal(h.captured.length, 1);
-    const first = h.captured[0];
-    assert.equal(first.url, 'https://z.clidey.com/i/v0/e/');
-    assert.equal(first.options.method, 'POST');
-    assert.equal(first.options.credentials, 'omit');
-    assert.equal(first.options.referrerPolicy, 'no-referrer');
-    assert.equal(first.options.redirect, 'error');
-    assert.equal(first.event, 'ui.screen_viewed');
-    assert.equal(first.distinct_id, JSON.parse(h.storage.get(product)).id);
+    const debug = h.context.window.__WHODB_ANALYTICS_DEBUG__;
+    assert.equal(debug.length, 1);
+    const first = debug[0];
+    assert.equal(first.name, 'ui.screen_viewed');
     assert.equal(first.properties.source, 'web');
     assert.equal(first.properties.build_edition, 'ce');
     assert.equal(first.properties.client_type, 'browser');
     assert.equal(first.properties.section, 'sources');
-    assert.equal(first.properties.$geoip_disable, true);
-    assert.equal(first.properties.$process_person_profile, false);
+    const firstId = JSON.parse(h.storage.get(product)).id;
     h.storage.set(diagnostics, h.storage.get(product));
     assert.equal(h.api.getStoredConsentState('diagnostics'), 'unknown');
     h.api.setAnalyticsChoice('diagnostics', true);
+    assert.notEqual(JSON.parse(h.storage.get(diagnostics)).id, firstId);
     h.api.setAnalyticsChoice('product', false);
-    assert.ok(first.options.signal.aborted);
     await emitBoth(h);
-    assert.equal(h.captured.length, 2);
-    const second = h.captured[1];
-    assert.equal(second.event, 'ui.client_failed');
-    assert.equal(second.properties.error_type, 'TypeError');
-    assert.notEqual(first.distinct_id, second.distinct_id);
-    assert.doesNotMatch(JSON.stringify(h.captured), /private|app\.whodb\.com/);
+    assert.equal(debug.length, 2);
+    assert.equal(debug[1].name, 'ui.client_failed');
+    assert.equal(debug[1].properties.error_type, 'TypeError');
+    assert.doesNotMatch(JSON.stringify(debug), /private|app\.whodb\.com|distinct_id/);
     h.api.clearAnalyticsGrants();
-    assert.ok(second.options.signal.aborted);
     assert.equal(h.storage.get(product), 'denied');
     assert.equal(h.storage.has(diagnostics), false);
     await emitBoth(h);
-    assert.equal(h.captured.length, 2);
+    assert.equal(debug.length, 2);
+    assert.equal(h.captured.length, 0);
 });
 
-test('cross-tab changes cancel in-flight events and failed writes never grant permission', async () => {
-    const h = await harness();
+test('cross-tab withdrawal and blocked storage stop even local E2E events', async () => {
+    const h = await harness({e2e: true});
     h.api.setAnalyticsChoice('product', true);
     await emitBoth(h);
     h.storage.delete(product);
     h.listeners.storage({key: null});
-    assert.ok(h.captured[0].options.signal.aborted);
+    assert.equal(h.api.getStoredConsentState(), 'unknown');
     await emitBoth(h);
     h.api.setAnalyticsChoice('product', true);
     h.context.window.localStorage.setItem = () => { throw Error('blocked'); };
     h.api.setAnalyticsChoice('product', false);
     h.api.setAnalyticsChoice('diagnostics', true);
     await emitBoth(h);
-    assert.equal(h.captured.length, 1);
+    assert.equal(h.context.window.__WHODB_ANALYTICS_DEBUG__.length, 1);
+    assert.equal(h.captured.length, 0);
 });
 
-test('browser privacy signals override a stored grant', async () => {
-    for (const navigator of [{doNotTrack: '1'}, {globalPrivacyControl: true}]) {
-        const h = await harness();
-        h.api.setAnalyticsChoice('product', true);
-        h.api.setAnalyticsChoice('diagnostics', true);
-        h.context.navigator = navigator;
-        await emitBoth(h);
-        assert.equal(h.captured.length, 0);
-    }
-});
-
-test('no network fallback and no retries on relay failure', async () => {
-    const h = await harness();
-    let attempts = 0;
-    h.context.fetch = async () => { attempts++; throw Error('offline'); };
-    h.api.setAnalyticsChoice('product', true);
-    await emitBoth(h);
-    assert.equal(attempts, 1);
-});
-
-test('disabled builds, UAT, local hosts and E2E never send, even with existing choices', async () => {
-    const seed = await harness();
+test('production, local, UAT and privacy signals cannot revive stored receipts', async () => {
+    const seed = await harness({e2e: true});
     seed.api.setAnalyticsChoice('product', true);
     seed.api.setAnalyticsChoice('diagnostics', true);
-    for (const options of [{enabled: false}, {host: 'uat.example.test'}, {host: 'localhost'}, {e2e: true}]) {
+    assert.equal(seed.storage.size, 2);
+    for (const options of [{}, {enabled: false}, {host: 'uat.example.test'}, {host: 'localhost'},
+        {navigator: {doNotTrack: '1'}}, {navigator: {globalPrivacyControl: true}}, {e2e: true}]) {
         const h = await harness(options);
-        if (options.host === 'uat.example.test') h.api.setRemoteAnalyticsHostAllowlist(['app.example.test']);
+        h.context.navigator = options.navigator;
         for (const [key, value] of seed.storage) h.storage.set(key, value);
         h.api.initializeAnalytics();
         await emitBoth(h);
         assert.equal(h.captured.length, 0);
+        assert.equal(h.api.getStoredConsentState(), options.e2e ? 'granted' : 'unknown');
         assert.equal(h.context.window.__WHODB_ANALYTICS_DEBUG__?.length ?? 0, options.e2e ? 2 : 0);
     }
 });
 
-test('mobile crash reporting needs its own grant, strips everything else and aborts on withdrawal', async () => {
-    const h = await harness();
-    const grants = [];
-    const reports = {take: async since => { grants.push(since); return {kind: 'crash', message: 'sensitive', frames: ['WhoDB+123', '/private/path', 'Other+89']}; }};
-    h.api.setMobileAppPlatform('ios');
-    h.api.installCrashReporting(reports, '1.2.3');
-    h.api.setAnalyticsChoice('product', true);
-    h.api.setAnalyticsChoice('diagnostics', true);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(grants.filter(Boolean), []);
-    assert.equal(h.captured.length, 0);
-    h.api.setAnalyticsChoice('crashes', true);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(h.captured.length, 1);
-    const first = h.captured[0];
-    assert.equal(first.event, 'mobile_app.crashed');
-    assert.equal(first.url, 'https://z.clidey.com/i/v0/e/');
-    assert.equal(first.options.credentials, 'omit');
-    assert.equal(first.options.redirect, 'error');
-    assert.equal(first.options.referrerPolicy, 'no-referrer');
-    assert.deepEqual(first.properties, {
-        platform: 'ios', app_version: '1.2.3', crash_type: 'crash', app_frames: ['WhoDB+123'],
-        $geoip_disable: true, $process_person_profile: false,
-    });
-    assert.ok(first.distinct_id);
-    assert.ok(![...h.storage.values()].join('').includes(first.distinct_id));
-    h.api.setAnalyticsChoice('crashes', false);
-    assert.equal(first.options.signal.aborted, true);
-    assert.equal(grants.at(-1), 0);
-    assert.equal(h.api.getStoredConsentState('product'), 'granted');
-    h.api.setAnalyticsChoice('crashes', true);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.notEqual(h.captured[1].distinct_id, first.distinct_id);
-    h.api.clearAnalyticsGrants();
-    assert.equal(grants.at(-1), 0);
-});
-
-test('no crash delivery after withdrawal, in paused builds or with unexpected native data', async () => {
-    for (const options of [{ enabled: false }, { host: 'localhost' }, { e2e: true }, {}]) {
-        const h = await harness(options);
-        h.api.setMobileAppPlatform('android');
-        let finish;
-        const reports = {take: since => since ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(null)};
-        h.api.installCrashReporting(reports, '1.2.3');
-        h.api.setAnalyticsChoice('crashes', true);
-        if (Object.keys(options).length) assert.equal(finish, undefined);
-        else {
-            h.api.setAnalyticsChoice('crashes', false);
-            finish({kind: 'crash'});
+test('crash sources receive only withdrawal requests, even after explicit opt-in', async () => {
+    for (const platform of ['ios', 'android']) {
+        for (const options of [{enabled: false}, {host: 'localhost'}, {e2e: true}, {}]) {
+            const h = await harness(options);
+            const grants = [];
+            const reports = {take: async since => {
+                grants.push(since);
+                return {kind: 'crash', message: 'sensitive', frames: ['WhoDB+123', '/private/path']};
+            }};
+            h.api.setMobileAppPlatform(platform);
+            h.api.installCrashReporting(reports, '1.2.3');
+            h.api.setAnalyticsChoice('product', true);
+            h.api.setAnalyticsChoice('diagnostics', true);
             h.api.setAnalyticsChoice('crashes', true);
-            finish('private SQL and account details');
+            await new Promise(resolve => setImmediate(resolve));
+            h.api.setAnalyticsChoice('crashes', false);
+            h.api.clearAnalyticsGrants();
+            assert.deepEqual(grants, [0]);
+            assert.equal(h.captured.length, 0);
         }
-        await new Promise(resolve => setImmediate(resolve));
-        assert.equal(h.captured.length, 0);
     }
 });
 

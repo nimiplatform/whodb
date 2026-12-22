@@ -135,7 +135,7 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
   // while preserving local prompt drafts and database connections on transient disconnects.
   useEffect(() => {
     return subscribeNimiScopeState((scopeState) => {
-      if (!scopeState.retained && (scopeState.revocationLatched || scopeState.reason === 'signed-out')) {
+      if (scopeState.clearPrivateOutput) {
         abortControllerRef.current?.abort();
         abortControllerRef.current = null;
         setStreaming(false);
