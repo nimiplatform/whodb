@@ -2,7 +2,6 @@ schema_version: 2
 manifest_role: submitted-input
 profile: standalone
 app_id: io.github.nimiplatform.whodb
-public_slug: whodb
 carriers:
   - native
 surface_tone: auto
@@ -20,7 +19,7 @@ ai_slots:
   - slot_id: sql_copilot
     capability_contract: text.generate
     label: AI SQL & Schema Copilot
-    description: Converts natural-language questions into schema-aware SQL queries with one-click Run in Scratchpad, explains query plans and schemas, and suggests index optimizations.
+    description: Converts natural-language questions into schema-aware SQL queries for explicit user review in Scratchpad before execution, explains query plans and schemas, and suggests index optimizations.
     required: true
 storage_policy:
   kind: app-owned-os-storage

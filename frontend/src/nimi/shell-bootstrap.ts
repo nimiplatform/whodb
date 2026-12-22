@@ -4,9 +4,15 @@ import { installNimiScopeGuard } from './scope-guard';
 export {
   getNimiScopeState,
   installNimiScopeGuard,
+  isNimiRevocationReasonCode,
+  NIMI_REVOCATION_REASON_CODES,
   resetNimiScopeStateForTests,
+  resolveUnifiedViewKey,
+  subscribeNimiScopeState,
+  type NimiRevokedDetail,
   type NimiScopeChangeDetail,
   type NimiScopeStateSnapshot,
+  type NimiStateChangeDetail,
 } from './scope-guard';
 
 declare const __NIMI_APP_SHELL_BOOTSTRAP__: unknown;

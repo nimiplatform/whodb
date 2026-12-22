@@ -1,15 +1,13 @@
-import { useLazyQuery, useQuery } from '@apollo/client/react';
+import { useQuery } from '@apollo/client/react';
 import {
   Badge,
   Button,
   Card,
   CopyButton,
-  Separator,
   Tabs,
   TabsList,
   TabsTrigger,
   toast,
-  IconPlay as PlayIcon,
   IconAi as SparklesIcon,
   IconXCircle as StopIcon,
   IconTable as TableIcon,
@@ -18,8 +16,6 @@ import {
 import {
   GetColumnsBatchDocument,
   GetStorageUnitsDocument,
-  RawExecuteDocument,
-  type RowsResult,
 } from '@graphql';
 import { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -28,6 +24,7 @@ import { useSourceContract } from '../hooks/useSourceContract';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { ScratchpadActions } from '../store/scratchpad';
 import { buildSourceParentRef } from '../utils/source-refs';
+import { subscribeNimiScopeState } from './scope-guard';
 import {
   buildExamplePrompts,
   type DatabaseSchemaSnapshot,
@@ -35,13 +32,17 @@ import {
   runSqlCopilotStream,
   SQL_COPILOT_SLOT_ID,
   type SqlCopilotMode,
+  stageSqlForHumanReview,
 } from './sql-copilot';
 
 export interface NimiSqlCopilotPanelProps {
   /** Optional active SQL from Scratchpad to seed Explain / Optimize modes. */
   readonly activeSql?: string;
-  /** Optional handler invoked when running SQL directly inside an already-open Scratchpad. */
-  readonly onRunInScratchpad?: (sql: string, autoRun: boolean) => void;
+  /**
+   * Optional handler invoked when staging AI-generated SQL inside an already-open
+   * Scratchpad for explicit human review. Must never auto-execute the SQL.
+   */
+  readonly onStageInScratchpad?: (sql: string) => void;
   /** Compact drawer layout when embedded inside a Scratchpad Sheet. */
   readonly compact?: boolean;
 }
@@ -56,7 +57,7 @@ interface CopilotHistoryEntry {
 
 export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
   activeSql,
-  onRunInScratchpad,
+  onStageInScratchpad,
   compact = false,
 }) => {
   const dispatch = useAppDispatch();
@@ -84,10 +85,6 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
     skip: tableUnits.length === 0,
   });
 
-  const [executePreviewQuery, { loading: previewLoading }] = useLazyQuery(RawExecuteDocument, {
-    fetchPolicy: 'no-cache',
-  });
-
   const schemaSnapshot = useMemo<DatabaseSchemaSnapshot>(() => {
     const batch = columnsBatch?.ColumnsBatch ?? [];
     const tables = tableUnits.map((unit) => {
@@ -107,9 +104,13 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
       };
     });
 
+    const databaseType = current?.Type && current.Type.length > 0 ? current.Type : 'Sqlite3';
+    const databaseName = (current?.Database && current.Database.length > 0 ? current.Database : null)
+      ?? (current?.DisplayName && current.DisplayName.length > 0 ? current.DisplayName : null)
+      ?? 'whodb-sample';
     return {
-      databaseType: current?.Type || 'Sqlite3',
-      databaseName: current?.Database || current?.DisplayName || 'whodb-sample',
+      databaseType,
+      databaseName,
       schemaName: schemaName || undefined,
       tables,
     };
@@ -123,16 +124,25 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
   const [connectionHint, setConnectionHint] = useState('');
   const [showSchemaPreview, setShowSchemaPreview] = useState(false);
   const [history, setHistory] = useState<CopilotHistoryEntry[]>([]);
-  const [previewResult, setPreviewResult] = useState<{
-    entryId: string;
-    rows: RowsResult | null;
-    error: string | null;
-  } | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
     abortControllerRef.current?.abort();
+  }, []);
+
+  // Clear Nimi-account-scoped AI responses on non-retained sign-out / revocation,
+  // while preserving local prompt drafts and database connections on transient disconnects.
+  useEffect(() => {
+    return subscribeNimiScopeState((scopeState) => {
+      if (!scopeState.retained && (scopeState.revocationLatched || scopeState.reason === 'signed-out')) {
+        abortControllerRef.current?.abort();
+        abortControllerRef.current = null;
+        setStreaming(false);
+        setStreamText('');
+        setHistory([]);
+      }
+    });
   }, []);
 
   const examples = useMemo(
@@ -156,49 +166,26 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
     abortControllerRef.current = null;
   }, []);
 
-  const handleRunInScratchpad = useCallback((sql: string, isReadOnly: boolean) => {
-    if (!sql.trim()) return;
-    if (onRunInScratchpad) {
-      onRunInScratchpad(sql, isReadOnly);
+  const handleStageInScratchpad = useCallback((rawSql: string) => {
+    const staged = stageSqlForHumanReview(rawSql);
+    if (!staged) return;
+
+    if (onStageInScratchpad) {
+      onStageInScratchpad(staged.sql);
       return;
     }
 
     dispatch(ScratchpadActions.addPage({
-      name: `AI Query`,
-      initialQuery: sql,
+      name: 'AI Query (Review)',
+      initialQuery: staged.sql,
     }));
     void navigate(InternalRoutes.RawExecute.path, {
       state: {
-        initialQuery: sql,
+        initialQuery: staged.sql,
         targetPage: 'new',
-        autoRun: isReadOnly,
       },
     });
-  }, [dispatch, navigate, onRunInScratchpad]);
-
-  const handleRunInlinePreview = useCallback(async (entryId: string, sql: string) => {
-    setPreviewResult({ entryId, rows: null, error: null });
-    try {
-      const { data, error } = await executePreviewQuery({
-        variables: { query: sql },
-      });
-      if (error) {
-        setPreviewResult({ entryId, rows: null, error: error.message });
-        return;
-      }
-      setPreviewResult({
-        entryId,
-        rows: (data?.RawExecute as RowsResult | undefined) ?? null,
-        error: null,
-      });
-    } catch (err) {
-      setPreviewResult({
-        entryId,
-        rows: null,
-        error: err instanceof Error ? err.message : 'Query execution failed.',
-      });
-    }
-  }, [executePreviewQuery]);
+  }, [dispatch, navigate, onStageInScratchpad]);
 
   const handleGenerate = useCallback(async (overridePrompt?: string) => {
     if (streaming) return;
@@ -222,31 +209,10 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    // For Explain mode on SQLite, optionally gather live EXPLAIN QUERY PLAN for read-only SELECTs.
-    let queryPlanOutput: string | undefined;
-    if (
-      mode === 'explain'
-      && schemaSnapshot.databaseType.toLowerCase().includes('sqlite')
-      && /^(?:SELECT|WITH)\b/iu.test(effectivePrompt)
-    ) {
-      try {
-        const planRes = await executePreviewQuery({
-          variables: { query: `EXPLAIN QUERY PLAN ${effectivePrompt.replace(/;\s*$/u, '')}` },
-        });
-        const planRows = planRes.data?.RawExecute?.Rows;
-        if (Array.isArray(planRows) && planRows.length > 0) {
-          queryPlanOutput = planRows.map((row) => row.join(' | ')).join('\n');
-        }
-      } catch {
-        // Proceed without live plan if EXPLAIN fails.
-      }
-    }
-
     const result = await runSqlCopilotStream({
       mode,
       promptText: effectivePrompt,
       schema: schemaSnapshot,
-      queryPlanOutput,
       signal: controller.signal,
       onDelta: (accumulated) => {
         setStreamText(accumulated);
@@ -285,7 +251,7 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
     if (overridePrompt) {
       setPrompt(overridePrompt);
     }
-  }, [examples, executePreviewQuery, mode, prompt, schemaSnapshot, streaming]);
+  }, [examples, mode, prompt, schemaSnapshot, streaming]);
 
   return (
     <div
@@ -334,7 +300,7 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => setShowSchemaPreview((prev) => !prev)}
+          onClick={() => { setShowSchemaPreview((prev) => !prev); }}
           data-testid="nimi-copilot-toggle-schema"
         >
           <TableIcon className="h-4 w-4 mr-1.5" />
@@ -372,7 +338,7 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
       <Card className="p-4 flex flex-col gap-3">
         <label htmlFor="nimi-copilot-prompt" className="text-xs font-medium text-muted-foreground">
           {mode === 'generate'
-            ? 'Ask a question in plain language — Copilot uses your connected tables and foreign keys'
+            ? 'Ask a question in plain language — Copilot drafts schema-aware SQL for your explicit review'
             : mode === 'explain'
               ? 'Paste a SQL query to explain its logic, joins, and query plan'
               : 'Describe a workload or leave blank to audit indexes across the connected schema'}
@@ -381,7 +347,7 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
           id="nimi-copilot-prompt"
           data-testid="nimi-copilot-prompt-input"
           value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
+          onChange={(event) => { setPrompt(event.target.value); }}
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
               event.preventDefault();
@@ -401,7 +367,7 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
               key={example}
               type="button"
               disabled={streaming}
-              onClick={() => setPrompt(example)}
+              onClick={() => { setPrompt(example); }}
               data-testid={`nimi-copilot-example-${index}`}
               className="rounded-full border border-border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground transition-colors text-left truncate max-w-full cursor-pointer"
             >
@@ -412,7 +378,7 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
 
         <div className="flex items-center justify-between gap-2 pt-1">
           <span className="text-[11px] text-muted-foreground">
-            Powered by Nimi Runtime · Only schema metadata and your prompt are sent to the selected model
+            Powered by Nimi Runtime · AI SQL is staged for explicit human review only and is never executed automatically
           </span>
           <div className="flex items-center gap-2">
             {mode === 'explain' && activeSql?.trim() && (
@@ -421,7 +387,7 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
                 variant="outline"
                 size="sm"
                 disabled={streaming}
-                onClick={() => setPrompt(activeSql.trim())}
+                onClick={() => { setPrompt(activeSql.trim()); }}
                 data-testid="nimi-copilot-use-active-sql"
               >
                 Use Scratchpad SQL
@@ -494,142 +460,86 @@ export const NimiSqlCopilotPanel: FC<NimiSqlCopilotPanelProps> = ({
       {/* Completed results */}
       <div className="flex flex-col gap-4" data-testid="nimi-copilot-results">
         {history.map((entry) => {
-          const isPreviewForEntry = previewResult?.entryId === entry.id;
+          const generatedSql = entry.parsed.sql;
           return (
-            <Card key={entry.id} className="p-4 flex flex-col gap-3" data-testid="nimi-copilot-result-card">
-              <div className="flex items-start justify-between gap-2">
-                <div className="text-xs font-medium text-muted-foreground">
-                  {entry.prompt}
-                </div>
-                <Badge variant="secondary" className="shrink-0">
-                  {entry.mode === 'generate'
-                    ? 'SQL'
-                    : entry.mode === 'explain'
-                      ? 'Explain'
-                      : 'Index Advisor'}
-                </Badge>
+          <Card key={entry.id} className="p-4 flex flex-col gap-3" data-testid="nimi-copilot-result-card">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-muted-foreground">
+                {entry.prompt}
               </div>
+              <Badge variant="secondary" className="shrink-0">
+                {entry.mode === 'generate'
+                  ? 'SQL'
+                  : entry.mode === 'explain'
+                    ? 'Explain'
+                    : 'Index Advisor'}
+              </Badge>
+            </div>
 
-              {entry.parsed.sql && (
-                <div className="rounded-md border border-border bg-muted/40 overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border bg-muted/60">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        SQL
-                      </span>
-                      {entry.parsed.safety && (
-                        <Badge
-                          variant={entry.parsed.safety.isReadOnly ? 'secondary' : 'destructive'}
-                          data-testid="nimi-copilot-sql-safety-badge"
-                        >
-                          {entry.parsed.safety.isReadOnly ? 'Read-only' : 'Mutating — review first'}
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <CopyButton text={entry.parsed.sql} />
-                      {entry.parsed.safety?.isReadOnly && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={previewLoading}
-                          onClick={() => { void handleRunInlinePreview(entry.id, entry.parsed.sql!); }}
-                          data-testid="nimi-copilot-run-preview"
-                        >
-                          <PlayIcon className="h-3.5 w-3.5 mr-1" />
-                          Run Preview
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => {
-                          handleRunInScratchpad(
-                            entry.parsed.sql!,
-                            Boolean(entry.parsed.safety?.isReadOnly),
-                          );
-                          toast.success('Opened query in Scratchpad');
-                        }}
-                        data-testid="nimi-copilot-run-in-scratchpad"
+            {generatedSql && (
+              <div className="rounded-md border border-border bg-muted/40 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border bg-muted/60">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      SQL Draft
+                    </span>
+                    {entry.parsed.safety && (
+                      <Badge
+                        variant={entry.parsed.safety.isReadOnly ? 'secondary' : 'destructive'}
+                        data-testid="nimi-copilot-sql-safety-badge"
                       >
-                        <TerminalIcon className="h-3.5 w-3.5 mr-1.5" />
-                        Run in Scratchpad
-                      </Button>
-                    </div>
-                  </div>
-                  <pre
-                    className="p-3 text-xs font-mono overflow-x-auto whitespace-pre-wrap"
-                    data-testid="nimi-copilot-sql-output"
-                  >
-                    <code>{entry.parsed.sql}</code>
-                  </pre>
-                </div>
-              )}
-
-              {entry.parsed.warnings.length > 0 && (
-                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
-                  {entry.parsed.warnings.join(' ')}
-                </div>
-              )}
-
-              {entry.parsed.explanation && (
-                <div
-                  className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/90"
-                  data-testid="nimi-copilot-explanation"
-                >
-                  {entry.parsed.explanation}
-                </div>
-              )}
-
-              {isPreviewForEntry && (
-                <>
-                  <Separator />
-                  <div className="flex flex-col gap-2" data-testid="nimi-copilot-preview-table">
-                    {previewResult.error ? (
-                      <div className="text-xs text-destructive">{previewResult.error}</div>
-                    ) : previewResult.rows ? (
-                      <div className="overflow-x-auto rounded-md border border-border">
-                        <table className="w-full text-xs border-collapse">
-                          <thead>
-                            <tr className="bg-muted/60 border-b border-border">
-                              {previewResult.rows.Columns.map((col) => (
-                                <th key={col.Name} className="px-2.5 py-1.5 text-left font-semibold">
-                                  {col.Name}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(previewResult.rows.Rows ?? []).slice(0, 20).map((row, rowIndex) => (
-                              <tr key={rowIndex} className="border-b border-border/60 last:border-b-0">
-                                {row.map((cell, cellIndex) => (
-                                  <td key={cellIndex} className="px-2.5 py-1.5 font-mono">
-                                    {cell}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                            {(previewResult.rows.Rows ?? []).length === 0 && (
-                              <tr>
-                                <td
-                                  colSpan={Math.max(1, previewResult.rows.Columns.length)}
-                                  className="px-3 py-2 text-muted-foreground"
-                                >
-                                  Query returned 0 rows.
-                                </td>
-                              </tr>
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : (
-                      <div className="text-xs text-muted-foreground">Running preview query…</div>
+                        {entry.parsed.safety.isReadOnly
+                          ? 'Read-only · review before running'
+                          : 'Mutating · review before running'}
+                      </Badge>
                     )}
                   </div>
-                </>
-              )}
-            </Card>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <CopyButton text={generatedSql} />
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        handleStageInScratchpad(generatedSql);
+                        toast.success('Staged SQL in Scratchpad for explicit review');
+                      }}
+                      data-testid="nimi-copilot-stage-in-scratchpad"
+                    >
+                      <TerminalIcon className="h-3.5 w-3.5 mr-1.5" />
+                      Stage in Scratchpad
+                    </Button>
+                  </div>
+                </div>
+                <pre
+                  className="p-3 text-xs font-mono overflow-x-auto whitespace-pre-wrap"
+                  data-testid="nimi-copilot-sql-output"
+                >
+                  <code>{generatedSql}</code>
+                </pre>
+                <div
+                  className="px-3 py-1.5 border-t border-border/70 bg-muted/30 text-[11px] text-muted-foreground"
+                  data-testid="nimi-copilot-review-notice"
+                >
+                  Review only: AI-generated SQL is never executed automatically. Inspect and run manually in Scratchpad.
+                </div>
+              </div>
+            )}
+
+            {entry.parsed.warnings.length > 0 && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+                {entry.parsed.warnings.join(' ')}
+              </div>
+            )}
+
+            {entry.parsed.explanation && (
+              <div
+                className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/90"
+                data-testid="nimi-copilot-explanation"
+              >
+                {entry.parsed.explanation}
+              </div>
+            )}
+          </Card>
           );
         })}
       </div>

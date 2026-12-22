@@ -66,14 +66,19 @@ export function hasExplicitlyLoggedOut(): boolean {
   return false;
 }
 
+function nonEmptyOrFallback(value: string | undefined, fallback: string): string {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : fallback;
+}
+
 export function buildSampleDatabaseLoginPayload(
   sampleProfile?: NimiBootstrapPayload['sampleProfile'],
 ): SourceLoginPayload {
-  const id = sampleProfile?.id?.trim() || DEFAULT_SAMPLE_PROFILE_ID;
-  const displayName = sampleProfile?.displayName?.trim() || id;
-  const sourceType = sampleProfile?.sourceType?.trim() || 'Sqlite3';
-  const database = sampleProfile?.database?.trim() || DEFAULT_SAMPLE_DATABASE_NAME;
-  const source = sampleProfile?.source?.trim() || 'builtin';
+  const id = nonEmptyOrFallback(sampleProfile?.id, DEFAULT_SAMPLE_PROFILE_ID);
+  const displayName = nonEmptyOrFallback(sampleProfile?.displayName, id);
+  const sourceType = nonEmptyOrFallback(sampleProfile?.sourceType, 'Sqlite3');
+  const database = nonEmptyOrFallback(sampleProfile?.database, DEFAULT_SAMPLE_DATABASE_NAME);
+  const source = nonEmptyOrFallback(sampleProfile?.source, 'builtin');
 
   return {
     Id: id,

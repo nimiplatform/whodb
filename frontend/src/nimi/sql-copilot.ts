@@ -37,6 +37,13 @@ export interface SqlSafetyAssessment {
   readonly statementKind: string;
 }
 
+export interface StagedSqlReviewPayload {
+  readonly sql: string;
+  readonly autoExecute: false;
+  readonly requiresHumanReview: true;
+  readonly safety: SqlSafetyAssessment;
+}
+
 export interface ParsedSqlCopilotResponse {
   readonly sql: string | null;
   readonly explanation: string;
@@ -111,10 +118,23 @@ function stripSqlStringsAndComments(sql: string): string {
     .replace(/"(?:""|[^"])*"/gu, '""');
 }
 
+export function stageSqlForHumanReview(rawSql: string): StagedSqlReviewPayload | null {
+  const sql = rawSql.trim();
+  if (!sql) {
+    return null;
+  }
+  return Object.freeze({
+    sql,
+    autoExecute: false as const,
+    requiresHumanReview: true as const,
+    safety: classifySqlSafety(sql),
+  });
+}
+
 export function classifySqlSafety(rawSql: string): SqlSafetyAssessment {
   const cleaned = stripLeadingSqlComments(rawSql);
   const firstTokenMatch = cleaned.match(/^([A-Za-z_]+)/u);
-  const statementKind = firstTokenMatch ? firstTokenMatch[1]!.toUpperCase() : 'UNKNOWN';
+  const statementKind = firstTokenMatch?.[1]?.toUpperCase() ?? 'UNKNOWN';
 
   const sanitized = stripSqlStringsAndComments(cleaned);
 
@@ -268,7 +288,7 @@ function tryParseJsonPayload(rawText: string): {
 } | null {
   const trimmed = rawText.trim();
   const fenceMatch = trimmed.match(/```(?:json)?\s*\n?([\s\S]*?)```/iu);
-  const candidate = fenceMatch ? fenceMatch[1]!.trim() : trimmed;
+  const candidate = (fenceMatch?.[1] ?? trimmed).trim();
   if (!candidate.startsWith('{') || !candidate.endsWith('}')) {
     return null;
   }
@@ -322,7 +342,7 @@ export function parseSqlCopilotResponse(
   if (!sql) {
     const blocks = extractSqlBlocks(trimmed);
     if (blocks.length > 0) {
-      sql = blocks[0]!;
+      sql = blocks[0] ?? null;
       for (const block of blocks) {
         const idxMatches = block.match(/CREATE\s+(?:UNIQUE\s+)?INDEX[\s\S]*?;/giu);
         if (idxMatches) {

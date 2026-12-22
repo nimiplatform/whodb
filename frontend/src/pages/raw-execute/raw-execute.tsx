@@ -118,12 +118,6 @@ export function registerRawExecuteExtensions(ext: {
     eeRawExecuteExtensions = ext;
 }
 
-type AutoRunQueryRequest = {
-    cellId: string;
-    query: string;
-    nonce: number;
-};
-
 type IRawExecuteCellProps = {
     cellId: string;
     onAdd: (cellId: string) => void;
@@ -132,7 +126,6 @@ type IRawExecuteCellProps = {
     cellData?: any;
     toolbarTarget?: HTMLDivElement | null;
     sqlSchema?: SQLNamespace;
-    autoRunRequest?: AutoRunQueryRequest | null;
 }
 
 enum ActionOptions {
@@ -295,7 +288,7 @@ const SQLHighlighter: FC<{ code: string }> = ({ code }) => {
 };
 
 
-const RawExecuteCell: FC<IRawExecuteCellProps> = ({ cellId, onAdd, onDelete, showTools, cellData, toolbarTarget, sqlSchema, autoRunRequest }) => {
+const RawExecuteCell: FC<IRawExecuteCellProps> = ({ cellId, onAdd, onDelete, showTools, cellData, toolbarTarget, sqlSchema }) => {
     const { t } = useTranslation('pages/raw-execute');
     const dispatch = useAppDispatch();
     const [mode, setMode] = useState<string>(cellData?.mode ?? ActionOptions.Query);
@@ -472,21 +465,6 @@ const RawExecuteCell: FC<IRawExecuteCellProps> = ({ cellId, onAdd, onDelete, sho
 	mode,
 	doExecute
 ]);
-
-    const lastAutoRunNonceRef = useRef<number>(0);
-    useEffect(() => {
-        if (!autoRunRequest || autoRunRequest.cellId !== cellId || autoRunRequest.nonce === lastAutoRunNonceRef.current) {
-            return;
-        }
-        lastAutoRunNonceRef.current = autoRunRequest.nonce;
-        setCode(autoRunRequest.query);
-        const timer = window.setTimeout(() => {
-            handleRawExecute(autoRunRequest.query);
-        }, 0);
-        return () => {
-            window.clearTimeout(timer);
-        };
-    }, [autoRunRequest, cellId, handleRawExecute]);
 
     const handleConfirmExecute = useCallback(() => {
         if (pendingExecuteCode != null) {
@@ -909,8 +887,7 @@ const RawExecuteSubPage: FC<{
     cells: Record<string, any>;
     toolbarTarget?: HTMLDivElement | null;
     sqlSchema?: SQLNamespace;
-    autoRunRequest?: AutoRunQueryRequest | null;
-}> = ({ pageId, cellIds = [], cells = {}, toolbarTarget, sqlSchema, autoRunRequest }) => {
+}> = ({ pageId, cellIds = [], cells = {}, toolbarTarget, sqlSchema }) => {
     // Ensure cellIds is always an array
     const safeCellIds = cellIds || [];
     const dispatch = useAppDispatch();
@@ -943,7 +920,6 @@ const RawExecuteSubPage: FC<{
                                 cellData={cells[cellId]}
                                 toolbarTarget={index === 0 ? toolbarTarget : null}
                                 sqlSchema={sqlSchema}
-                                autoRunRequest={autoRunRequest}
                             />
                         </div>
                     ))
@@ -1014,8 +990,6 @@ export const RawExecutePage: FC = () => {
     const [pageToDelete, setPageToDelete] = useState<string | null>(null);
     const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
     const [copilotOpen, setCopilotOpen] = useState(false);
-    const [autoRunRequest, setAutoRunRequest] = useState<AutoRunQueryRequest | null>(null);
-    const autoRunNonceRef = useRef(1);
     const current = useAppSelector(state => state.auth.current);
     const schema = useAppSelector(state => state.database.schema);
     const {item} = useSourceContract(current?.Type);
@@ -1046,26 +1020,14 @@ export const RawExecutePage: FC = () => {
         }
     }, [dispatch]);
 
-    // Handle navigation state from chat / Nimi AI SQL Copilot
+    // Handle navigation state from chat / Nimi AI SQL Copilot (stages SQL for review only; never auto-executes)
     const hasProcessedInitialQuery = useRef(false);
     useEffect(() => {
-        const state = location.state as { initialQuery?: string; targetPage?: string; autoRun?: boolean } | null;
+        const state = location.state as { initialQuery?: string; targetPage?: string } | null;
         if (state?.initialQuery && !hasProcessedInitialQuery.current && activePageId) {
             hasProcessedInitialQuery.current = true;
             if (state.targetPage === "new") {
-                // Page was already created with the query before navigating; optionally auto-run safe SQL
-                if (state.autoRun) {
-                    const activePage = pages.find(p => p.id === activePageId);
-                    const targetCellId = activePage?.cellIds?.[0];
-                    if (targetCellId) {
-                        autoRunNonceRef.current += 1;
-                        setAutoRunRequest({
-                            cellId: targetCellId,
-                            query: state.initialQuery,
-                            nonce: autoRunNonceRef.current,
-                        });
-                    }
-                }
+                // Page was already created with the staged SQL before navigating; never auto-execute.
             } else if (state.targetPage && state.targetPage !== "new") {
                 // Add to specific existing page and set it as active
                 dispatch(ScratchpadActions.addCellToPageAndActivate({ 
@@ -1080,7 +1042,7 @@ export const RawExecutePage: FC = () => {
                 }));
             }
         }
-    }, [location.state, activePageId, dispatch, pages]);
+    }, [location.state, activePageId, dispatch]);
 
     // Handle target page highlighting (when no initial query, just highlighting)
     useEffect(() => {
@@ -1134,18 +1096,10 @@ export const RawExecutePage: FC = () => {
     const activeCellId = activePage?.cellIds?.[0];
     const activeCellCode = activeCellId ? (cells[activeCellId]?.code ?? '') : '';
 
-    const handleCopilotRunInScratchpad = useCallback((sql: string, autoRun: boolean) => {
+    const handleCopilotStageInScratchpad = useCallback((sql: string) => {
         if (!activeCellId) return;
         dispatch(ScratchpadActions.updateCellCode({ cellId: activeCellId, code: sql }));
         setCopilotOpen(false);
-        if (autoRun) {
-            autoRunNonceRef.current += 1;
-            setAutoRunRequest({
-                cellId: activeCellId,
-                query: sql,
-                nonce: autoRunNonceRef.current,
-            });
-        }
     }, [activeCellId, dispatch]);
 
 
@@ -1201,7 +1155,7 @@ export const RawExecutePage: FC = () => {
                                             type="button"
                                             variant="outline"
                                             size="sm"
-                                            onClick={() => setCopilotOpen(true)}
+                                            onClick={() => { setCopilotOpen(true); }}
                                             data-testid="scratchpad-ai-copilot-button"
                                         >
                                             <SparklesIcon className="w-4 h-4 mr-1.5" />
@@ -1231,7 +1185,6 @@ export const RawExecutePage: FC = () => {
                                                     cells={cells}
                                                     toolbarTarget={page.id === activePageId ? toolbarTarget : null}
                                                     sqlSchema={sqlSchema}
-                                                    autoRunRequest={page.id === activePageId ? autoRunRequest : null}
                                                 />
                                             </motion.div>
                                         ))}
@@ -1251,7 +1204,7 @@ export const RawExecutePage: FC = () => {
                         <NimiSqlCopilotPanel
                             compact
                             activeSql={activeCellCode}
-                            onRunInScratchpad={handleCopilotRunInScratchpad}
+                            onStageInScratchpad={handleCopilotStageInScratchpad}
                         />
                     )}
                 </SheetContent>

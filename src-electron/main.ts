@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain, Menu, net, protocol, session, webContents } from 'electron';
 import { configureNimiElectronAppHostProfile } from '@nimiplatform/kit/shell/electron/host-profile';
 import { WhoDBBackend, shouldProxyToBackend } from './backend.js';
+import { createSessionInvalidationResetter } from './session-reset.js';
 
 declare const __NIMI_ELECTRON_PRODUCTION__: boolean;
 
@@ -48,9 +49,20 @@ const developmentRendererUrl = readDevelopmentRendererUrl();
 const rendererUrl = developmentRendererUrl || productionRendererUrl;
 const allowedRendererUrls = [rendererUrl];
 
-let resettingRenderer = false;
 let quitting = false;
 let backend: WhoDBBackend | undefined;
+
+const sessionResetter = createSessionInvalidationResetter({
+  isQuitting: () => quitting,
+  stopBackend,
+  startBackend: restartBackend,
+  getWindows: () => BrowserWindow.getAllWindows(),
+  clearSessionData: clearAccountScopedSessionData,
+  createMainWindow,
+  onError: (error: unknown) => {
+    process.stderr.write(`[nimi-app-session-reset] ${error instanceof Error ? error.message : String(error)}\n`);
+  },
+});
 
 app.setName('WhoDB');
 if (process.platform === 'win32') {
@@ -77,10 +89,7 @@ void app.whenReady().then(async () => {
     app.dock?.setIcon(windowIcon);
   }
 
-  backend = new WhoDBBackend(appRoot, app.getPath('userData'), IS_PRODUCTION_BUNDLE);
-  void backend.waitForPort().catch((error: unknown) => {
-    process.stderr.write(`[whodb-backend] ${error instanceof Error ? error.message : String(error)}\n`);
-  });
+  ensureBackend();
 
   registerNimiElectronAppBridge({
     chromeHost,
@@ -88,7 +97,9 @@ void app.whenReady().then(async () => {
     allowedRendererUrls,
     assetMediaPlatform: { protocol, webRequest: session.defaultSession.webRequest, webContents },
     ipcMain,
-    onSessionInvalidated: resetAccountScopedRenderer,
+    onSessionInvalidated: (cause) => {
+      void sessionResetter.handleSessionInvalidated(cause);
+    },
   });
 
   const renderer = new URL(rendererUrl);
@@ -155,36 +166,50 @@ void app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !resettingRenderer && BrowserWindow.getAllWindows().length === 0) {
+  if (process.platform !== 'darwin' && !sessionResetter.isResettingRenderer() && BrowserWindow.getAllWindows().length === 0) {
     app.quit();
   }
 });
 
 app.on('before-quit', () => {
   quitting = true;
-  backend?.stop();
-  backend = undefined;
+  stopBackend();
 });
 
-function resetAccountScopedRenderer(): void {
-  const windows = BrowserWindow.getAllWindows();
-  if (quitting || windows.length === 0) {
-    return;
-  }
-  resettingRenderer = true;
-  try {
-    for (const win of windows) {
-      win.destroy();
-    }
-    void createMainWindow().catch((error: unknown) => {
-      process.stderr.write(`[nimi-app-session-reset] ${error instanceof Error ? error.message : String(error)}\n`);
+function ensureBackend(): WhoDBBackend {
+  if (!backend) {
+    backend = new WhoDBBackend(appRoot, app.getPath('userData'), IS_PRODUCTION_BUNDLE);
+    void backend.waitForPort().catch((error: unknown) => {
+      process.stderr.write(`[whodb-backend] ${error instanceof Error ? error.message : String(error)}\n`);
     });
-  } finally {
-    resettingRenderer = false;
+  }
+  return backend;
+}
+
+function stopBackend(): void {
+  const activeBackend = backend;
+  backend = undefined;
+  activeBackend?.stop();
+}
+
+function restartBackend(): void {
+  stopBackend();
+  if (!quitting) {
+    ensureBackend();
   }
 }
 
+async function clearAccountScopedSessionData(): Promise<void> {
+  await session.defaultSession.clearAuthCache();
+  await session.defaultSession.clearStorageData({
+    storages: ['cookies', 'localstorage', 'indexdb', 'cachestorage', 'serviceworkers'],
+  });
+}
+
 async function createMainWindow(): Promise<void> {
+  if (!quitting && !backend) {
+    ensureBackend();
+  }
   const win = new BrowserWindow({
     width: 1320,
     height: 860,
