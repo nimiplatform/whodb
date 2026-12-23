@@ -29,6 +29,7 @@ const NATIVE_BINDING_PACKAGE = MACOS_BUILD
   ? '@nimiplatform/kit-protected-local-darwin-arm64'
   : '@nimiplatform/kit-protected-local-win32-x64';
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const noticePath = path.join(appRoot, 'NOTICE');
 const outputRoot = path.join(appRoot, 'dist-electron-package');
 const requireFromApp = createRequire(path.join(appRoot, 'package.json'));
 
@@ -157,9 +158,11 @@ try {
     tmpdir: packagerTempRoot,
     overwrite: false,
     asar: { unpack: '*.{node,dylib,dll}' },
-    extraResource: MACOS_BUILD
-      ? [path.join(stagingRoot, 'nimi-native'), backendResource]
-      : [backendResource],
+    extraResource: [
+      ...(MACOS_BUILD ? [path.join(stagingRoot, 'nimi-native')] : []),
+      backendResource,
+      noticePath,
+    ],
     prune: false,
     quiet: true,
     derefSymlinks: true,
@@ -268,6 +271,10 @@ async function listTreePaths(rootDir, prefix = '') {
 }
 
 async function assertCleanAppBundle(resourcesRoot) {
+  const packagedNotice = await readFile(path.join(resourcesRoot, 'NOTICE'));
+  if (!packagedNotice.equals(await readFile(noticePath))) {
+    throw new Error('Packaged NOTICE differs from the upstream NOTICE.');
+  }
   const asarPaths = await listAsarPaths(path.join(resourcesRoot, 'app.asar'));
   const unpackedPaths = await listTreePaths(path.join(resourcesRoot, 'app.asar.unpacked'));
   const allPaths = [...asarPaths, ...unpackedPaths];

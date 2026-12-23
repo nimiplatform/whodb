@@ -29,6 +29,7 @@ Dockerfile* text eol=lf
 *.so binary
 *.dylib binary
 LICENSE -text
+/NOTICE -text
 /NIMI_APP.md text eol=lf
 /NIMI_APP.*.md text eol=lf
 /NIMI_RELEASE_NOTES.md text eol=lf
