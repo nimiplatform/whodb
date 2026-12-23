@@ -57,13 +57,13 @@ safety_profile:
     subject_notice: not-applicable
     outputs:
       - modality: text
-        exposure: in-app-only
+        exposure: exportable
         publication_control: not-applicable
         in_product_notice: present
-        export_visible_marking: not-applicable
+        export_visible_marking: absent
         machine_readable_marking: absent
   data_practices:
-    publisher_direct_external_network: false
+    publisher_direct_external_network: true
     telemetry: []
     third_party_account: none
     user_content_sharing: none
