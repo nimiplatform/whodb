@@ -7,6 +7,8 @@
 # Force specific files to be LF
 Dockerfile* text eol=lf
 *.dockerfile text eol=lf
+/AGENTS.md text eol=lf
+/.nimi/methodology/authority-authoring.yaml text eol=lf
 
 # Windows-specific files should use CRLF
 *.bat text eol=crlf

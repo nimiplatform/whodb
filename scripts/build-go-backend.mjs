@@ -46,6 +46,7 @@ function latestMtimeMs(targetPath) {
 if (!forceRebuild && existsSync(outBinary)) {
   const binaryMtime = statSync(outBinary).mtimeMs;
   const sourceMtime = Math.max(
+    latestMtimeMs(path.join(appRoot, 'package.json')),
     latestMtimeMs(path.join(coreRoot, 'go.mod')),
     latestMtimeMs(path.join(coreRoot, 'go.sum')),
     latestMtimeMs(path.join(coreRoot, 'cmd')),

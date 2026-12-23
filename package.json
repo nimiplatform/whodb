@@ -27,7 +27,7 @@
     "build:backend": "node scripts/build-go-backend.mjs",
     "build:electron": "tsc -p tsconfig.electron.json && node scripts/bundle-electron-preload.mjs && node scripts/build-go-backend.mjs",
     "build:electron:production": "node scripts/clean-electron-production.mjs && corepack pnpm run build && corepack pnpm run build:electron && node scripts/package-electron-production.mjs",
-    "test:app": "vitest run --config vitest.config.ts",
+    "test:app": "corepack pnpm run build:backend && vitest run --config vitest.config.ts",
     "check": "nimi-app check",
     "sync": "nimi-app sync",
     "pack": "nimi-app pack",
