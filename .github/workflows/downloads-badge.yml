@@ -4,8 +4,6 @@ name: Downloads Badge
 # as a shields.io endpoint JSON file at badges/downloads.json.
 
 on:
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
