@@ -1,3 +1,9 @@
+> **Independent Nimi adaptation** of [clidey/whodb](https://github.com/clidey/whodb)
+>
+> Nimi maintains this unofficial fork. No upstream endorsement is implied. [Report issues with this version to Nimi](https://github.com/nimiplatform/whodb/issues).
+>
+> Upstream maintainers are welcome to take over the integration. We honor requests to remove it even when the license allows continued use. [Adaptation policy](https://github.com/nimiplatform/nimi/blob/main/OPEN_SOURCE_ADAPTATIONS.md) · [ecosystem@nimi.ai](mailto:ecosystem@nimi.ai)
+
 <div align="center">
 
 # <img src="https://raw.githubusercontent.com/clidey/whodb/main/docs/logo/logo.svg" width="30px" height="auto" alt="" /> WhoDB
@@ -194,6 +200,8 @@ The frontend opens at [http://localhost:3000](http://localhost:3000) and talks t
 
 ## Contributing
 
+For the Nimi edition, [report issues to Nimi](https://github.com/nimiplatform/whodb/issues). The following channels are for the original project.
+
 Bug reports, feature ideas, documentation improvements, and code contributions are all welcome.
 
 - [Open an issue](https://github.com/clidey/whodb/issues) for a bug or concrete request.
@@ -224,6 +232,8 @@ Bug reports, feature ideas, documentation improvements, and code contributions a
 </details>
 
 ## Support
+
+For the Nimi edition, [report issues to Nimi](https://github.com/nimiplatform/whodb/issues). The following channels are for the original project.
 
 - [Documentation](https://docs.whodb.com/community/)
 - [GitHub Issues](https://github.com/clidey/whodb/issues)
